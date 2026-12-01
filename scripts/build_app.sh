@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# 用法：
+#   ./scripts/build_app.sh [arm64|x86_64|universal] [输出目录，默认 dist]
+ARCH="${1:-arm64}"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Keypulse"
-DIST_DIR="$PROJECT_DIR/dist"
+DIST_DIR="${2:-$PROJECT_DIR/dist}"
+if [[ "$DIST_DIR" != /* ]]; then
+    DIST_DIR="$PROJECT_DIR/$DIST_DIR"
+fi
+
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -12,15 +19,20 @@ ICON_PNG="$PROJECT_DIR/Assets/AppIcon.png"
 ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
 ICNS_PATH="$RESOURCES_DIR/AppIcon.icns"
 
-echo "🔨 正在编译 Release 版本..."
 cd "$PROJECT_DIR"
-swift build --disable-sandbox -c release
 
-BIN_PATH="$(swift build --disable-sandbox -c release --show-bin-path)/${APP_NAME}"
-if [[ ! -f "$BIN_PATH" ]]; then
-    echo "❌ 未找到编译产物：$BIN_PATH"
-    exit 1
-fi
+build_single_arch() {
+    local target_arch="$1"
+    echo "🔨 正在编译 Release 版本 ($target_arch)..." >&2
+    swift build --disable-sandbox -c release --arch "$target_arch" >&2
+    local bin_path
+    bin_path="$(swift build --disable-sandbox -c release --arch "$target_arch" --show-bin-path)/${APP_NAME}"
+    if [[ ! -f "$bin_path" ]]; then
+        echo "❌ 未找到编译产物：$bin_path" >&2
+        exit 1
+    fi
+    echo "$bin_path"
+}
 
 # 若尚未准备自定义图标，自动生成默认 1024x1024 图标
 if [[ ! -f "$ICON_PNG" ]]; then
@@ -28,10 +40,27 @@ if [[ ! -f "$ICON_PNG" ]]; then
     swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICON_PNG"
 fi
 
-echo "📦 正在打包 ${APP_NAME}.app..."
 rm -rf "$APP_BUNDLE" "$ICONSET_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$ICONSET_DIR"
-cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+
+case "$ARCH" in
+    arm64|x86_64)
+        BIN_PATH="$(build_single_arch "$ARCH")"
+        cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+        ;;
+    universal)
+        ARM64_BIN="$(build_single_arch arm64)"
+        X86_64_BIN="$(build_single_arch x86_64)"
+        echo "🧬 正在合并 Universal Binary (arm64 + x86_64)..."
+        lipo -create "$ARM64_BIN" "$X86_64_BIN" -output "$MACOS_DIR/$APP_NAME"
+        ;;
+    *)
+        echo "❌ 不支持的架构参数：$ARCH（可选：arm64、x86_64、universal）"
+        exit 1
+        ;;
+esac
+
+echo "📦 正在打包 ${APP_NAME}.app ($ARCH)..."
 
 # 使用 macOS 自带的 sips 生成多分辨率 PNG，再打包为标准 AppIcon.icns
 echo "🖼️  正在生成 AppIcon.icns..."
@@ -109,4 +138,5 @@ EOF
 touch "$APP_BUNDLE"
 
 echo "✅ 打包完成：$APP_BUNDLE"
+lipo -info "$MACOS_DIR/$APP_NAME"
 echo "👉 运行方式：open \"$APP_BUNDLE\""

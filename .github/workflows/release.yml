@@ -18,16 +18,21 @@ jobs:
       - name: Run unit tests
         run: swift test
 
-      - name: Build Keypulse.app
-        run: ./scripts/build_app.sh
+      - name: Build arm64 Keypulse.app
+        run: ./scripts/build_app.sh arm64 dist/arm64
 
-      - name: Package zip archive
+      - name: Build universal Keypulse.app
+        run: ./scripts/build_app.sh universal dist/universal
+
+      - name: Package zip archives
         run: |
-          cd dist
-          ditto -c -k --sequesterRsrc --keepParent Keypulse.app "Keypulse-${GITHUB_REF_NAME}-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/arm64/Keypulse.app "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/universal/Keypulse.app "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Keypulse-*-macOS.zip
+          files: |
+            dist/Keypulse-*-macOS-arm64.zip
+            dist/Keypulse-*-macOS-universal.zip
           generate_release_notes: true
