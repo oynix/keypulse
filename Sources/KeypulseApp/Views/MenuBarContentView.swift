@@ -28,8 +28,7 @@ struct MenuBarContentView: View {
                     .font(.headline)
                 Spacer()
                 Button("打开主窗口") {
-                    openWindow(id: "main")
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    openMainWindow()
                 }
                 .buttonStyle(.link)
                 .font(.caption)
@@ -53,8 +52,7 @@ struct MenuBarContentView: View {
                         .foregroundColor(.secondary)
                     if store.accounts.isEmpty {
                         Button("去主窗口添加") {
-                            openWindow(id: "main")
-                            NSApplication.shared.activate(ignoringOtherApps: true)
+                            openMainWindow()
                         }
                         .controlSize(.small)
                     }
@@ -148,5 +146,13 @@ struct MenuBarContentView: View {
             .padding(.vertical, 8)
         }
         .frame(width: 340)
+    }
+
+    private func openMainWindow() {
+        NSApplication.shared.setActivationPolicy(.regular)
+        openWindow(id: "main")
+        DispatchQueue.main.async {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
     }
 }
