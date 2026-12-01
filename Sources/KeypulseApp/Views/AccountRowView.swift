@@ -1,0 +1,271 @@
+import SwiftUI
+import AppKit
+import KeypulseCore
+
+/// 单个 TOTP 账号展示卡片
+struct AccountRowView: View {
+    let account: TOTPAccount
+    let isCopied: Bool
+    let canReorder: Bool
+    let isDragging: Bool
+    let onCopy: (String) -> Void
+    let onEdit: () -> Void
+    let onCopyURI: () -> Void
+    let onDelete: () -> Void
+    let onDragChanged: (DragGesture.Value) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var isHovered = false
+    @State private var isHandleHovered = false
+
+    private var accentColor: Color {
+        let palette: [Color] = [
+            .blue, .indigo, .purple, .teal, .mint, .orange, .pink, .cyan
+        ]
+        let seed = abs(account.displayTitle.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
+        return palette[seed % palette.count]
+    }
+
+    private var avatarText: String {
+        let trimmed = account.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(1)).uppercased()
+    }
+
+    private var hasCustomParams: Bool {
+        account.algorithm != .sha1 || account.digits != 6 || account.period != 30
+    }
+
+    private func currentCode() -> String {
+        (try? TOTPGenerator.generateCode(for: account, at: Date())) ?? "------"
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // 仅左侧三条短线手柄可拖拽排序
+            if canReorder {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(
+                        isDragging || isHandleHovered
+                            ? .accentColor
+                            : .secondary.opacity(isHovered ? 0.8 : 0.4)
+                    )
+                    .frame(width: 24, height: 42)
+                    .contentShape(Rectangle())
+                    .help("按住此处上下拖动排序")
+                    .onHover { hovering in
+                        isHandleHovered = hovering
+                        if hovering {
+                            NSCursor.openHand.set()
+                        } else if !isDragging {
+                            NSCursor.arrow.set()
+                        }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 2, coordinateSpace: .named("accountList"))
+                            .onChanged { value in
+                                NSCursor.closedHand.set()
+                                onDragChanged(value)
+                            }
+                            .onEnded { _ in
+                                if isHandleHovered {
+                                    NSCursor.openHand.set()
+                                } else {
+                                    NSCursor.arrow.set()
+                                }
+                                onDragEnded()
+                            }
+                    )
+            }
+
+            // 左侧首字母图标
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(accentColor.gradient)
+                    .frame(width: 42, height: 42)
+
+                Text(avatarText)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+
+            // 中间账号信息
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(account.displayTitle)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+
+                    if hasCustomParams {
+                        Text("\(account.algorithm.rawValue)·\(account.digits)位·\(account.period)s")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.secondary.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                }
+
+                if !account.displaySubtitle.isEmpty {
+                    Text(account.displaySubtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // 右侧独立刷新的验证码与倒计时（避免 0.2s 定时器重建整棵列表导致拖拽卡顿）
+            HStack(spacing: 12) {
+                LiveTOTPCodeView(
+                    account: account,
+                    isCopied: isCopied,
+                    isHovered: isHovered && !isDragging
+                )
+
+                // 操作菜单按钮
+                Menu {
+                    Button {
+                        onCopy(currentCode())
+                    } label: {
+                        Label("复制验证码", systemImage: "doc.on.doc")
+                    }
+
+                    Button {
+                        onEdit()
+                    } label: {
+                        Label("修改账号", systemImage: "pencil")
+                    }
+
+                    Button {
+                        onCopyURI()
+                    } label: {
+                        Label("复制 otpauth:// 链接", systemImage: "link")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        onDelete()
+                    } label: {
+                        Label("删除账号", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16))
+                        .foregroundColor(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24)
+            }
+        }
+        .padding(.leading, canReorder ? 8 : 14)
+        .padding(.trailing, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isDragging ? Color.accentColor : (isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08)),
+                    lineWidth: isDragging ? 1.5 : 1
+                )
+        )
+        .shadow(
+            color: isDragging ? Color.black.opacity(0.18) : Color.clear,
+            radius: isDragging ? 10 : 0,
+            y: isDragging ? 4 : 0
+        )
+        .scaleEffect(isDragging ? 1.015 : 1.0)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            guard !isDragging else { return }
+            onCopy(currentCode())
+        }
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovered = hovering
+            }
+        }
+        .contextMenu {
+            Button("复制验证码") { onCopy(currentCode()) }
+            Button("修改账号") { onEdit() }
+            Button("复制 otpauth:// 链接") { onCopyURI() }
+            Divider()
+            Button("删除账号", role: .destructive) { onDelete() }
+        }
+    }
+}
+
+/// 独立高频刷新的验证码与倒计时圆环子视图
+private struct LiveTOTPCodeView: View {
+    let account: TOTPAccount
+    let isCopied: Bool
+    let isHovered: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.2)) { context in
+            let code = (try? TOTPGenerator.generateCode(for: account, at: context.date)) ?? "------"
+            let formattedCode = TOTPGenerator.formatCode(code)
+            let remainingSeconds = TOTPGenerator.remainingSeconds(period: account.period, at: context.date)
+            let progress = TOTPGenerator.remainingProgress(period: account.period, at: context.date)
+            let isExpiringSoon = remainingSeconds <= 5
+
+            HStack(spacing: 12) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(formattedCode)
+                        .font(.system(size: 24, weight: .bold, design: .monospaced))
+                        .foregroundColor(isExpiringSoon ? .red : .primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .contentTransition(.numericText())
+
+                    HStack(spacing: 4) {
+                        if isCopied {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.green)
+                            Text("已复制")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.green)
+                        } else if isHovered {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                            Text("点击复制")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(height: 13)
+                }
+
+                // 圆形倒计时进度环
+                ZStack {
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.18), lineWidth: 3)
+
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(
+                            isExpiringSoon ? Color.red : Color.accentColor,
+                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.2), value: progress)
+
+                    Text("\(remainingSeconds)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(isExpiringSoon ? .red : .secondary)
+                }
+                .frame(width: 32, height: 32)
+            }
+        }
+    }
+}

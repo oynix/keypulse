@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Keypulse.app
+        run: ./scripts/build_app.sh
+
+      - name: Package zip archive
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent Keypulse.app "Keypulse-${GITHUB_REF_NAME}-macOS.zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Keypulse-*-macOS.zip
+          generate_release_notes: true

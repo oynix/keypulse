@@ -1,0 +1,25 @@
+# Swift Package Manager & Xcode build artifacts
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+dist/
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Sensitive TOTP backup files (prevent accidental secret leaks)
+accounts.json
+keypulse-*.json
+mac-authenticator-*.json
+*.backup.json
+
+# IDE / Editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
