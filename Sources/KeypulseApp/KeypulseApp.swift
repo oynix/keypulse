@@ -27,6 +27,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // 当用户重新从 Spotlight / 应用程序打开 Keypulse 时，恢复 Dock 图标并唤出主窗口
+        if !flag {
+            NSApplication.shared.setActivationPolicy(.regular)
+            NotificationCenter.default.post(name: .reopenMainWindow, object: nil)
+        }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        return true
+    }
+
     private func updateDockVisibilityAfterWindowClose(closingWindow: NSWindow) {
         let hasOtherVisibleMainWindow = NSApplication.shared.windows.contains { window in
             window !== closingWindow &&
@@ -50,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct KeypulseApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AccountStore()
+    @Environment(\.openWindow) private var openWindow
 
     init() {
         // 启动时展示主窗口与 Dock 图标
@@ -87,8 +98,13 @@ struct KeypulseApp: App {
             }
         }
 
-        MenuBarExtra("Keypulse", systemImage: "lock.shield.fill") {
+        // 传入 .constant(true) 禁止拖拽出菜单栏时移除图标（仅允许在菜单栏内左右调整顺序）
+        MenuBarExtra("Keypulse", systemImage: "lock.shield.fill", isInserted: .constant(true)) {
             MenuBarContentView(store: store)
+                .onReceive(NotificationCenter.default.publisher(for: .reopenMainWindow)) { _ in
+                    openWindow(id: "main")
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                }
         }
         .menuBarExtraStyle(.window)
     }
@@ -98,4 +114,5 @@ extension Notification.Name {
     static let openAddAccountSheet = Notification.Name("Keypulse.openAddAccountSheet")
     static let triggerExportJSON = Notification.Name("Keypulse.triggerExportJSON")
     static let triggerImportJSON = Notification.Name("Keypulse.triggerImportJSON")
+    static let reopenMainWindow = Notification.Name("Keypulse.reopenMainWindow")
 }
