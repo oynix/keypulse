@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 用法：
-#   ./scripts/build_app.sh [arm64|x86_64|universal] [输出目录，默认 dist]
+#   ./scripts/build_app.sh [arm64|x86_64|universal] [输出目录，默认 dist] [版本号，默认自动读取最新 Git Tag]
 ARCH="${1:-arm64}"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Keypulse"
@@ -10,6 +10,16 @@ DIST_DIR="${2:-$PROJECT_DIR/dist}"
 if [[ "$DIST_DIR" != /* ]]; then
     DIST_DIR="$PROJECT_DIR/$DIST_DIR"
 fi
+
+# 版本号优先级：第 3 个参数 > 环境变量 APP_VERSION > 最新 Git Tag（去掉 v 前缀）> 1.0.0
+if [[ -n "${3:-}" ]]; then
+    APP_VERSION="$3"
+elif [[ -z "${APP_VERSION:-}" ]]; then
+    GIT_TAG="$(git -C "$PROJECT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+    APP_VERSION="${GIT_TAG#v}"
+    APP_VERSION="${APP_VERSION:-1.0.0}"
+fi
+APP_BUILD="${APP_BUILD:-$(git -C "$PROJECT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)}"
 
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -99,7 +109,7 @@ PYEOF
 fi
 rm -rf "$ICONSET_DIR"
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -121,9 +131,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

@@ -23,10 +23,16 @@ jobs:
         run: swift test
 
       - name: Build arm64 Keypulse.app
-        run: ./scripts/build_app.sh arm64 dist/arm64
+        env:
+          APP_VERSION: ${{ github.ref_name }}
+          APP_BUILD: ${{ github.run_number }}
+        run: ./scripts/build_app.sh arm64 dist/arm64 "${APP_VERSION#v}"
 
       - name: Build universal Keypulse.app
-        run: ./scripts/build_app.sh universal dist/universal
+        env:
+          APP_VERSION: ${{ github.ref_name }}
+          APP_BUILD: ${{ github.run_number }}
+        run: ./scripts/build_app.sh universal dist/universal "${APP_VERSION#v}"
 
       - name: Package zip archives
         run: |
