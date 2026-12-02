@@ -34,7 +34,7 @@ struct MenuBarContentView: View {
                 .buttonStyle(.link)
                 .font(.caption)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
             if !store.accounts.isEmpty {
@@ -50,7 +50,7 @@ struct MenuBarContentView: View {
                 VStack(spacing: 6) {
                     Text(store.accounts.isEmpty ? "暂无账号" : "无匹配结果")
                         .font(.subheadline)
-                        .foregroundColor(.primary.opacity(0.7))
+                        .foregroundColor(.primary.opacity(0.65))
                     if store.accounts.isEmpty {
                         Button("去主窗口添加") {
                             openMainWindow()
@@ -63,8 +63,8 @@ struct MenuBarContentView: View {
             } else {
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
                     ScrollView {
-                        LazyVStack(spacing: 6) {
-                            ForEach(filteredAccounts) { account in
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(filteredAccounts.enumerated()), id: \.element.id) { index, account in
                                 let code = (try? TOTPGenerator.generateCode(for: account, at: context.date)) ?? "------"
                                 let remaining = TOTPGenerator.remainingSeconds(period: account.period, at: context.date)
 
@@ -88,9 +88,17 @@ struct MenuBarContentView: View {
                                         }
                                     }
                                 }
+
+                                if index < filteredAccounts.count - 1 {
+                                    Divider()
+                                        .opacity(0.35)
+                                        .padding(.leading, 48)
+                                        .padding(.trailing, 10)
+                                }
                             }
                         }
-                        .padding(8)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
                     }
                     .frame(maxHeight: 340)
                 }
@@ -105,9 +113,9 @@ struct MenuBarContentView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
-                .foregroundColor(.primary.opacity(0.7))
+                .foregroundColor(.primary.opacity(0.65))
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
         .frame(width: 340)
@@ -122,7 +130,7 @@ struct MenuBarContentView: View {
     }
 }
 
-/// 状态栏面板内的单个账号行，提供高对比度文字与悬停高亮
+/// Apple 原生菜单栏风格行：透明融入系统毛玻璃，悬停呈现柔和圆角高亮
 private struct MenuBarAccountRow: View {
     let account: TOTPAccount
     let code: String
@@ -132,9 +140,33 @@ private struct MenuBarAccountRow: View {
 
     @State private var isHovered = false
 
+    private var accentColor: Color {
+        let palette: [Color] = [
+            .blue, .indigo, .purple, .teal, .mint, .orange, .pink, .cyan
+        ]
+        let seed = abs(account.displayTitle.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
+        return palette[seed % palette.count]
+    }
+
+    private var avatarText: String {
+        let trimmed = account.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(1)).uppercased()
+    }
+
     var body: some View {
         Button(action: onCopy) {
             HStack(spacing: 10) {
+                // 小巧彩色首字母徽章（与主窗口风格统一）
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(accentColor.gradient)
+                        .frame(width: 28, height: 28)
+
+                    Text(avatarText)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.displayTitle)
                         .font(.system(size: 13, weight: .semibold))
@@ -143,8 +175,8 @@ private struct MenuBarAccountRow: View {
 
                     if !account.displaySubtitle.isEmpty {
                         Text(account.displaySubtitle)
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundColor(.primary.opacity(0.78))
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.primary.opacity(0.68))
                             .lineLimit(1)
                     }
                 }
@@ -171,28 +203,17 @@ private struct MenuBarAccountRow: View {
                         }
                         Text("\(remaining)s")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(remaining <= 5 ? .red : .primary.opacity(0.65))
+                            .foregroundColor(remaining <= 5 ? .red : .primary.opacity(0.6))
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isHovered
-                            ? Color.accentColor.opacity(0.14)
-                            : Color(nsColor: .controlBackgroundColor).opacity(0.75)
-                    )
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08),
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
