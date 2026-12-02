@@ -113,7 +113,7 @@ struct KeypulseApp: App {
     }
 
     private static func menuBarIcon() -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
         let baseImage = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: "Keypulse")
         let configured = baseImage?.withSymbolConfiguration(config) ?? baseImage ?? NSImage()
         configured.isTemplate = true
