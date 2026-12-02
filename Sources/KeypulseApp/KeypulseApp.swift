@@ -99,14 +99,25 @@ struct KeypulseApp: App {
         }
 
         // 传入 .constant(true) 禁止拖拽出菜单栏时移除图标（仅允许在菜单栏内左右调整顺序）
-        MenuBarExtra("Keypulse", systemImage: "lock.shield.fill", isInserted: .constant(true)) {
+        MenuBarExtra(isInserted: .constant(true)) {
             MenuBarContentView(store: store)
                 .onReceive(NotificationCenter.default.publisher(for: .reopenMainWindow)) { _ in
                     openWindow(id: "main")
                     NSApplication.shared.activate(ignoringOtherApps: true)
                 }
+        } label: {
+            Image(nsImage: Self.menuBarIcon())
+                .accessibilityLabel("Keypulse")
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private static func menuBarIcon() -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let baseImage = NSImage(systemSymbolName: "lock.shield.fill", accessibilityDescription: "Keypulse")
+        let configured = baseImage?.withSymbolConfiguration(config) ?? baseImage ?? NSImage()
+        configured.isTemplate = true
+        return configured
     }
 }
 
