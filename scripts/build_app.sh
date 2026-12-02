@@ -134,6 +134,10 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 </plist>
 EOF
 
+# 对整个 .app Bundle 进行 Ad-hoc 签名（尤其是 lipo 合并 universal 后必须重新签名）
+echo "✍️  正在进行 Ad-hoc 代码签名..."
+codesign --force --deep --sign - "$APP_BUNDLE"
+
 # 刷新 Bundle 时间戳，帮助 Finder / Dock 立即刷新图标缓存
 touch "$APP_BUNDLE"
 
