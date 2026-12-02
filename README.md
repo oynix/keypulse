@@ -9,6 +9,8 @@
   基于 <strong>Swift + SwiftUI + CryptoKit</strong> 构建。
 </p>
 
+[介绍文章](https://oynix.com/2026/11/0079dfcda8a4/#more)
+
 ---
 
 ## 功能特性
