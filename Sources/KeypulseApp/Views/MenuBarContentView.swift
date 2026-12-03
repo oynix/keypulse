@@ -6,9 +6,11 @@ import KeypulseCore
 struct MenuBarContentView: View {
     @ObservedObject var store: AccountStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
 
     @State private var searchText: String = ""
     @State private var copiedID: UUID?
+    @State private var menuBarWindowBox = WeakWindowBox()
 
     private var filteredAccounts: [TOTPAccount] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,13 +120,76 @@ struct MenuBarContentView: View {
             .padding(.vertical, 8)
         }
         .frame(width: 340)
+        .background(
+            MenuBarWindowAccessor { window in
+                menuBarWindowBox.window = window
+            }
+        )
     }
 
     private func openMainWindow() {
+        let popoverWindow = menuBarWindowBox.window
+        let existingMainWindow = findExistingMainWindow(excluding: popoverWindow)
+
+        // 先隐藏菜单栏小弹窗
+        dismiss()
+        if popoverWindow?.isVisible == true {
+            popoverWindow?.close()
+        }
+
+        // 主窗口已存在（在前台、后台或最小化）：直接唤起并置前，不再创建新窗口
+        if let mainWindow = existingMainWindow {
+            if mainWindow.isMiniaturized {
+                mainWindow.deminiaturize(nil)
+            }
+            if NSApplication.shared.activationPolicy() != .regular {
+                NSApplication.shared.setActivationPolicy(.regular)
+            }
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            mainWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        // 主窗口已关闭：恢复 Dock 图标并打开唯一主窗口
         NSApplication.shared.setActivationPolicy(.regular)
         openWindow(id: "main")
         DispatchQueue.main.async {
             NSApplication.shared.activate(ignoringOtherApps: true)
+            if let mainWindow = findExistingMainWindow(excluding: popoverWindow) {
+                mainWindow.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    private func findExistingMainWindow(excluding popoverWindow: NSWindow?) -> NSWindow? {
+        NSApplication.shared.windows.first { window in
+            window !== popoverWindow &&
+            !(window is NSPanel) &&
+            window.canBecomeMain &&
+            (window.isVisible || window.isMiniaturized)
+        }
+    }
+}
+
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
+/// 捕获菜单栏弹窗所在的 NSWindow 引用，用于点击后可靠隐藏小弹窗
+private struct MenuBarWindowAccessor: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            onResolve(view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            onResolve(nsView.window)
         }
     }
 }

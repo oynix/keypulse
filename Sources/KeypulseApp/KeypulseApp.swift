@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] notification in
             guard let closingWindow = notification.object as? NSWindow,
-                  closingWindow.canBecomeMain else {
+                  closingWindow.canBecomeMain,
+                  !(closingWindow is NSPanel) else {
                 return
             }
             DispatchQueue.main.async {
@@ -68,7 +69,7 @@ struct KeypulseApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Keypulse", id: "main") {
+        Window("Keypulse", id: "main") {
             ContentView(store: store)
                 .frame(minWidth: 520, minHeight: 520)
                 .onAppear {
