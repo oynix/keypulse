@@ -36,8 +36,25 @@ jobs:
 
       - name: Package zip archives
         run: |
+          VERSION="${GITHUB_REF_NAME#v}"
           ditto -c -k --sequesterRsrc --keepParent dist/arm64/Keypulse.app "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent dist/universal/Keypulse.app "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip"
+
+          # 同步扩展版本号并打包 Chromium 浏览器插件（根目录直接包含 manifest.json）
+          rm -rf dist/extension-stage
+          cp -R BrowserExtension dist/extension-stage
+          python3 -c '
+          import json, sys
+          path = "dist/extension-stage/manifest.json"
+          with open(path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = sys.argv[1]
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          ' "$VERSION"
+          (cd dist/extension-stage && zip -r "../Keypulse-${GITHUB_REF_NAME}-Chrome-Extension.zip" . -x "*.DS_Store")
+          rm -rf dist/extension-stage
 
       - name: Publish GitHub Release
         env:
@@ -48,4 +65,5 @@ jobs:
             --title "$VERSION" \
             --generate-notes \
             "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip" \
-            "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip"
+            "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip" \
+            "dist/Keypulse-${GITHUB_REF_NAME}-Chrome-Extension.zip"

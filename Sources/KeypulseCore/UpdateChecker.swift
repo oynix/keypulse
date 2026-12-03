@@ -107,12 +107,15 @@ public enum UpdateChecker {
         return core.split(separator: ".").map { Int($0) ?? 0 }
     }
 
-    /// 根据芯片架构选择最合适的 zip 安装包
+    /// 根据芯片架构选择最合适的 macOS 应用 zip 安装包（排除浏览器扩展包）
     public static func selectPreferredAsset(
         from assets: [(name: String, url: URL)],
         isARM64: Bool
     ) -> (name: String, url: URL)? {
-        let zipAssets = assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+        let zipAssets = assets.filter {
+            let lower = $0.name.lowercased()
+            return lower.hasSuffix(".zip") && !lower.contains("extension")
+        }
         guard !zipAssets.isEmpty else { return nil }
 
         if isARM64 {
