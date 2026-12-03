@@ -19,10 +19,14 @@ struct MenuBarContentView: View {
     private let dividerHeight: CGFloat = 1
     private let listVerticalPadding: CGFloat = 6
 
+    private var totpAccounts: [TOTPAccount] {
+        store.accounts.filter { $0.hasTOTP }
+    }
+
     private var filteredAccounts: [TOTPAccount] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return store.accounts }
-        return store.accounts.filter {
+        guard !keyword.isEmpty else { return totpAccounts }
+        return totpAccounts.filter {
             AccountSearchMatcher.matches($0, query: keyword)
         }
     }
@@ -97,72 +101,91 @@ struct MenuBarContentView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
 
-            if !store.accounts.isEmpty {
-                TextField("快速搜索...", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-
-            Divider()
-
-            if filteredAccounts.isEmpty {
-                VStack(spacing: 6) {
-                    Text(store.accounts.isEmpty ? "暂无账号" : "无匹配结果")
-                        .font(.subheadline)
-                        .foregroundColor(.primary.opacity(0.65))
-                    if store.accounts.isEmpty {
-                        Button("去主窗口添加") {
-                            openMainWindow()
-                        }
-                        .controlSize(.small)
+            if store.vaultState != .unlocked {
+                Divider()
+                VStack(spacing: 10) {
+                    Image(systemName: store.vaultState == .needsSetup ? "lock.shield" : "lock.fill")
+                        .font(.system(size: 24))
+                        .foregroundColor(.accentColor)
+                    Text(store.vaultState == .needsSetup ? "请先在主窗口设置主密码" : "Keypulse 已锁定")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.primary)
+                    Button(store.vaultState == .needsSetup ? "去设置主密码" : "打开主窗口解锁") {
+                        openMainWindow()
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
             } else {
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(filteredAccounts.enumerated()), id: \.element.id) { index, account in
-                                let code = (try? TOTPGenerator.generateCode(for: account, at: context.date)) ?? "------"
-                                let remaining = TOTPGenerator.remainingSeconds(period: account.period, at: context.date)
+                if !totpAccounts.isEmpty {
+                    TextField("快速搜索...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                }
 
-                                MenuBarAccountRow(
-                                    account: account,
-                                    code: code,
-                                    remaining: remaining,
-                                    isCopied: copiedID == account.id,
-                                    rowHeight: rowHeight
-                                ) {
-                                    let pb = NSPasteboard.general
-                                    pb.clearContents()
-                                    pb.setString(code, forType: .string)
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        copiedID = account.id
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                                        if copiedID == account.id {
-                                            withAnimation(.easeInOut(duration: 0.2)) {
-                                                copiedID = nil
+                Divider()
+
+                if filteredAccounts.isEmpty {
+                    VStack(spacing: 6) {
+                        Text(totpAccounts.isEmpty ? "暂无 2FA 账号" : "无匹配结果")
+                            .font(.subheadline)
+                            .foregroundColor(.primary.opacity(0.65))
+                        if totpAccounts.isEmpty {
+                            Button("去主窗口添加") {
+                                openMainWindow()
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(filteredAccounts.enumerated()), id: \.element.id) { index, account in
+                                    let code = (try? TOTPGenerator.generateCode(for: account, at: context.date)) ?? "------"
+                                    let remaining = TOTPGenerator.remainingSeconds(period: account.period, at: context.date)
+
+                                    MenuBarAccountRow(
+                                        account: account,
+                                        code: code,
+                                        remaining: remaining,
+                                        isCopied: copiedID == account.id,
+                                        rowHeight: rowHeight
+                                    ) {
+                                        let pb = NSPasteboard.general
+                                        pb.clearContents()
+                                        pb.setString(code, forType: .string)
+                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                            copiedID = account.id
+                                        }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                            if copiedID == account.id {
+                                                withAnimation(.easeInOut(duration: 0.2)) {
+                                                    copiedID = nil
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                if index < filteredAccounts.count - 1 {
-                                    Divider()
-                                        .frame(height: dividerHeight)
-                                        .opacity(0.35)
-                                        .padding(.leading, 48)
-                                        .padding(.trailing, 10)
+                                    if index < filteredAccounts.count - 1 {
+                                        Divider()
+                                            .frame(height: dividerHeight)
+                                            .opacity(0.35)
+                                            .padding(.leading, 48)
+                                            .padding(.trailing, 10)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, listVerticalPadding)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, listVerticalPadding)
+                        .frame(height: listHeight)
                     }
-                    .frame(height: listHeight)
                 }
             }
         }

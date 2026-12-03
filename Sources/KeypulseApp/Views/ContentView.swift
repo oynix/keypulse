@@ -6,10 +6,13 @@ import KeypulseCore
 /// 主窗口界面
 struct ContentView: View {
     @ObservedObject var store: AccountStore
+    @ObservedObject var biometricManager: BiometricAuthManager
     @ObservedObject var updateManager: UpdateManager
+    @ObservedObject var browserHostManager: BrowserHostManager
 
     @State private var searchText: String = ""
     @State private var showingAddSheet: Bool = false
+    @State private var showingSettingsSheet: Bool = false
     @State private var editingAccount: TOTPAccount?
     @State private var deletingAccount: TOTPAccount?
     @State private var copiedAccountID: UUID?
@@ -38,6 +41,153 @@ struct ContentView: View {
     }
 
     var body: some View {
+        Group {
+            if store.vaultState != .unlocked {
+                VaultLockView(store: store, biometricManager: biometricManager)
+            } else {
+                unlockedContentView
+            }
+        }
+        .toolbar {
+            if store.vaultState == .unlocked {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        lockVault()
+                    } label: {
+                        Label("锁定", systemImage: "lock")
+                    }
+                    .help("锁定 Keypulse（⌘L）")
+
+                    Button {
+                        showingSettingsSheet = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "gearshape")
+                            if updateManager.hasAvailableUpdate {
+                                Circle()
+                                    .fill(Color.blue)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                        .accessibilityLabel("设置")
+                    }
+                    .help(
+                        updateManager.availableRelease.map { "设置（发现新版本 \($0.version)）" }
+                            ?? "设置（⌘,）"
+                    )
+
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label("添加账号", systemImage: "plus")
+                    }
+                    .help("添加新的账号（⌘N）")
+                }
+            }
+        }
+        .sheet(isPresented: $showingAddSheet) {
+            AccountEditorView(mode: .add) { newAccount in
+                do {
+                    try store.add(newAccount)
+                    showToast("已添加 \(newAccount.displayTitle)")
+                } catch {
+                    showToast("添加失败：\(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+        .sheet(item: $editingAccount) { account in
+            AccountEditorView(mode: .edit(account)) { updatedAccount in
+                do {
+                    try store.update(updatedAccount)
+                    showToast("已保存 \(updatedAccount.displayTitle) 的修改")
+                } catch {
+                    showToast("保存失败：\(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+        .confirmationDialog(
+            "确定要删除「\(deletingAccount?.displayTitle ?? "")」吗？",
+            isPresented: Binding(
+                get: { deletingAccount != nil },
+                set: { if !$0 { deletingAccount = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let account = deletingAccount {
+                    store.delete(account)
+                    showToast("已删除 \(account.displayTitle)")
+                }
+                deletingAccount = nil
+            }
+            Button("取消", role: .cancel) {
+                deletingAccount = nil
+            }
+        } message: {
+            Text("删除后将无法恢复该账号数据，建议先在设置中导出 JSON 备份。")
+        }
+        .sheet(isPresented: $showingSettingsSheet) {
+            SettingsView(
+                store: store,
+                biometricManager: biometricManager,
+                updateManager: updateManager,
+                browserHostManager: browserHostManager,
+                onImportJSON: { importJSON() },
+                onExportJSON: { exportJSON() }
+            )
+        }
+        .sheet(isPresented: $updateManager.showUpdateSheet) {
+            if let release = updateManager.availableRelease {
+                UpdateSheetView(updateManager: updateManager, release: release)
+            }
+        }
+        .onChange(of: updateManager.showUpdateSheet) { isShowing in
+            if isShowing && showingSettingsSheet {
+                showingSettingsSheet = false
+            }
+        }
+        .onChange(of: store.vaultState) { newState in
+            if newState != .unlocked {
+                showingAddSheet = false
+                showingSettingsSheet = false
+                editingAccount = nil
+                deletingAccount = nil
+            }
+        }
+        .onAppear {
+            updateManager.onToast = { message, isError in
+                showToast(message, isError: isError)
+            }
+            updateManager.checkOnLaunchIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsSheet)) { _ in
+            guard store.vaultState == .unlocked else { return }
+            showingSettingsSheet = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openAddAccountSheet)) { _ in
+            guard store.vaultState == .unlocked else { return }
+            showingAddSheet = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .triggerExportJSON)) { _ in
+            guard store.vaultState == .unlocked, !store.accounts.isEmpty else { return }
+            exportJSON()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .triggerImportJSON)) { _ in
+            guard store.vaultState == .unlocked else { return }
+            importJSON()
+        }
+    }
+
+    private func lockVault() {
+        showingAddSheet = false
+        showingSettingsSheet = false
+        editingAccount = nil
+        deletingAccount = nil
+        store.lock()
+    }
+
+    private var unlockedContentView: some View {
         VStack(spacing: 0) {
             // 顶部搜索与统计栏
             HStack(spacing: 10) {
@@ -98,6 +248,11 @@ struct ContentView: View {
                                         markCopied(account.id)
                                         showToast("已复制 \(account.displayTitle) 的验证码")
                                     },
+                                    onCopyPassword: { pwd in
+                                        copyToClipboard(pwd)
+                                        markCopied(account.id)
+                                        showToast("已复制 \(account.displayTitle) 的密码")
+                                    },
                                     onEdit: {
                                         editingAccount = account
                                     },
@@ -152,115 +307,6 @@ struct ContentView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    updateManager.handleToolbarAction()
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .opacity(updateManager.isChecking ? 0.5 : 1.0)
-                        if updateManager.hasAvailableUpdate {
-                            Circle()
-                                .fill(Color.blue)
-                                .frame(width: 7, height: 7)
-                                .offset(x: 2, y: -2)
-                        }
-                    }
-                    .accessibilityLabel("检查更新")
-                }
-                .disabled(updateManager.isChecking || updateManager.isDownloading)
-                .help(
-                    updateManager.availableRelease.map { "发现新版本 \($0.version)，点击查看更新" }
-                        ?? (updateManager.isChecking ? "正在检查更新..." : "检查更新")
-                )
-
-                Button {
-                    importJSON()
-                } label: {
-                    Label("导入 JSON", systemImage: "square.and.arrow.down")
-                }
-                .help("从 JSON 文件导入账号（⌘I）")
-
-                Button {
-                    exportJSON()
-                } label: {
-                    Label("导出 JSON", systemImage: "square.and.arrow.up")
-                }
-                .disabled(store.accounts.isEmpty)
-                .help("将所有账号导出为 JSON 文件（⌘E）")
-
-                Button {
-                    showingAddSheet = true
-                } label: {
-                    Label("添加账号", systemImage: "plus")
-                }
-                .help("添加新的 TOTP 验证器账号（⌘N）")
-            }
-        }
-        .sheet(isPresented: $showingAddSheet) {
-            AccountEditorView(mode: .add) { newAccount in
-                do {
-                    try store.add(newAccount)
-                    showToast("已添加 \(newAccount.displayTitle)")
-                } catch {
-                    showToast("添加失败：\(error.localizedDescription)", isError: true)
-                }
-            }
-        }
-        .sheet(item: $editingAccount) { account in
-            AccountEditorView(mode: .edit(account)) { updatedAccount in
-                do {
-                    try store.update(updatedAccount)
-                    showToast("已保存 \(updatedAccount.displayTitle) 的修改")
-                } catch {
-                    showToast("保存失败：\(error.localizedDescription)", isError: true)
-                }
-            }
-        }
-        .confirmationDialog(
-            "确定要删除「\(deletingAccount?.displayTitle ?? "")」吗？",
-            isPresented: Binding(
-                get: { deletingAccount != nil },
-                set: { if !$0 { deletingAccount = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
-                if let account = deletingAccount {
-                    store.delete(account)
-                    showToast("已删除 \(account.displayTitle)")
-                }
-                deletingAccount = nil
-            }
-            Button("取消", role: .cancel) {
-                deletingAccount = nil
-            }
-        } message: {
-            Text("删除后将无法恢复该密钥，建议先导出 JSON 备份。")
-        }
-        .sheet(isPresented: $updateManager.showUpdateSheet) {
-            if let release = updateManager.availableRelease {
-                UpdateSheetView(updateManager: updateManager, release: release)
-            }
-        }
-        .onAppear {
-            updateManager.onToast = { message, isError in
-                showToast(message, isError: isError)
-            }
-            updateManager.checkOnLaunchIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openAddAccountSheet)) { _ in
-            showingAddSheet = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .triggerExportJSON)) { _ in
-            if !store.accounts.isEmpty {
-                exportJSON()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .triggerImportJSON)) { _ in
-            importJSON()
         }
     }
 

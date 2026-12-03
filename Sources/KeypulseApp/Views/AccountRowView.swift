@@ -9,6 +9,7 @@ struct AccountRowView: View {
     let canReorder: Bool
     let isDragging: Bool
     let onCopy: (String) -> Void
+    let onCopyPassword: (String) -> Void
     let onEdit: () -> Void
     let onCopyURI: () -> Void
     let onDelete: () -> Void
@@ -117,20 +118,60 @@ struct AccountRowView: View {
 
             Spacer(minLength: 8)
 
-            // 右侧独立刷新的验证码与倒计时（避免 0.2s 定时器重建整棵列表导致拖拽卡顿）
+            // 右侧独立刷新的验证码与倒计时（纯密码账号显示快捷复制密码按钮）
             HStack(spacing: 12) {
-                LiveTOTPCodeView(
-                    account: account,
-                    isCopied: isCopied,
-                    isHovered: isHovered && !isDragging
-                )
+                if account.hasTOTP {
+                    LiveTOTPCodeView(
+                        account: account,
+                        isCopied: isCopied,
+                        isHovered: isHovered && !isDragging
+                    )
+                } else if account.hasPassword {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("••••••••")
+                            .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 4) {
+                            if isCopied {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.green)
+                                Text("已复制密码")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.green)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            } else if isHovered && !isDragging {
+                                Image(systemName: "key.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                Text("点击复制密码")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                        }
+                        .frame(height: 16)
+                    }
+                }
 
                 // 操作菜单按钮
                 Menu {
-                    Button {
-                        onCopy(currentCode())
-                    } label: {
-                        Label("复制验证码", systemImage: "doc.on.doc")
+                    if account.hasTOTP {
+                        Button {
+                            onCopy(currentCode())
+                        } label: {
+                            Label("复制验证码", systemImage: "doc.on.doc")
+                        }
+                    }
+
+                    if account.hasPassword {
+                        Button {
+                            onCopyPassword(account.password)
+                        } label: {
+                            Label("复制密码", systemImage: "key")
+                        }
                     }
 
                     Button {
@@ -139,10 +180,12 @@ struct AccountRowView: View {
                         Label("修改账号", systemImage: "pencil")
                     }
 
-                    Button {
-                        onCopyURI()
-                    } label: {
-                        Label("复制 otpauth:// 链接", systemImage: "link")
+                    if account.hasTOTP {
+                        Button {
+                            onCopyURI()
+                        } label: {
+                            Label("复制 otpauth:// 链接", systemImage: "link")
+                        }
                     }
 
                     Divider()
@@ -186,7 +229,11 @@ struct AccountRowView: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             guard !isDragging else { return }
-            onCopy(currentCode())
+            if account.hasTOTP {
+                onCopy(currentCode())
+            } else if account.hasPassword {
+                onCopyPassword(account.password)
+            }
         }
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
@@ -194,9 +241,16 @@ struct AccountRowView: View {
             }
         }
         .contextMenu {
-            Button("复制验证码") { onCopy(currentCode()) }
+            if account.hasTOTP {
+                Button("复制验证码") { onCopy(currentCode()) }
+            }
+            if account.hasPassword {
+                Button("复制密码") { onCopyPassword(account.password) }
+            }
             Button("修改账号") { onEdit() }
-            Button("复制 otpauth:// 链接") { onCopyURI() }
+            if account.hasTOTP {
+                Button("复制 otpauth:// 链接") { onCopyURI() }
+            }
             Divider()
             Button("删除账号", role: .destructive) { onDelete() }
         }

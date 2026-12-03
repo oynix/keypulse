@@ -31,7 +31,10 @@ struct AccountEditorView: View {
     @State private var otpauthInput: String = ""
     @State private var issuer: String = ""
     @State private var accountName: String = ""
+    @State private var password: String = ""
+    @State private var showPassword: Bool = false
     @State private var secret: String = ""
+    @State private var domainsText: String = ""
     @State private var showSecret: Bool = false
     @State private var algorithm: TOTPAlgorithm = .sha1
     @State private var digits: Int = 6
@@ -46,7 +49,9 @@ struct AccountEditorView: View {
         if case .edit(let account) = mode {
             _issuer = State(initialValue: account.issuer)
             _accountName = State(initialValue: account.accountName)
+            _password = State(initialValue: account.password)
             _secret = State(initialValue: account.secret)
+            _domainsText = State(initialValue: account.domains.joined(separator: ", "))
             _algorithm = State(initialValue: account.algorithm)
             _digits = State(initialValue: account.digits)
             _period = State(initialValue: account.period)
@@ -70,7 +75,11 @@ struct AccountEditorView: View {
     private var canSubmit: Bool {
         let hasName = !issuer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                       !accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return hasName && Base32.isValid(secret) && (6...8).contains(digits) && period > 0
+        let trimmedSecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSecret = !trimmedSecret.isEmpty
+        let hasPassword = !password.isEmpty
+        let secretValid = !hasSecret || Base32.isValid(trimmedSecret)
+        return hasName && (hasSecret || hasPassword) && secretValid && (6...8).contains(digits) && period > 0
     }
 
     var body: some View {
@@ -142,7 +151,40 @@ struct AccountEditorView: View {
                                 .textFieldStyle(.roundedBorder)
                         }
 
-                        fieldRow(title: "密钥（Base32 Secret）") {
+                        fieldRow(title: "登录密码（可选）") {
+                            HStack(spacing: 6) {
+                                Group {
+                                    if showPassword {
+                                        TextField("输入或生成登录密码", text: $password)
+                                    } else {
+                                        SecureField("输入或生成登录密码", text: $password)
+                                    }
+                                }
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13, design: .monospaced))
+
+                                Button {
+                                    showPassword.toggle()
+                                } label: {
+                                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(showPassword ? "隐藏密码" : "显示密码")
+
+                                Button {
+                                    password = Self.generateStrongPassword()
+                                    showPassword = true
+                                } label: {
+                                    Image(systemName: "wand.and.stars")
+                                        .foregroundColor(.accentColor)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("随机生成 20 位强密码")
+                            }
+                        }
+
+                        fieldRow(title: "2FA 密钥（Base32 Secret，可选）") {
                             HStack(spacing: 6) {
                                 Group {
                                     if showSecret {
@@ -169,6 +211,12 @@ struct AccountEditorView: View {
                                     .font(.caption)
                                     .foregroundColor(.red)
                             }
+                        }
+
+                        fieldRow(title: "匹配域名（浏览器插件自动匹配，多个用逗号或空格分隔，可选）") {
+                            TextField("例如：github.com, sso.company.com", text: $domainsText)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5))
                         }
                     }
 
@@ -324,14 +372,28 @@ struct AccountEditorView: View {
             id: baseID,
             issuer: issuer,
             accountName: accountName,
+            password: password,
             secret: secret,
             algorithm: algorithm,
             digits: digits,
             period: period,
+            domains: TOTPAccount.parseDomains(from: domainsText),
             createdAt: createdAt,
             updatedAt: Date()
         )
         onSave(account)
         dismiss()
+    }
+
+    private static func generateStrongPassword(length: Int = 20) -> String {
+        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-+=")
+        var result = ""
+        result.reserveCapacity(length)
+        for _ in 0..<length {
+            if let ch = chars.randomElement() {
+                result.append(ch)
+            }
+        }
+        return result
     }
 }

@@ -12,6 +12,8 @@ final class UpdateManager: ObservableObject {
     @Published private(set) var availableRelease: AppReleaseInfo?
     @Published var showUpdateSheet: Bool = false
     @Published var downloadErrorMessage: String?
+    @Published var checkFeedbackMessage: String?
+    @Published var checkFeedbackIsError: Bool = false
 
     /// 用于向主窗口传递轻提示（如“已是最新版本”或错误信息）
     var onToast: ((String, Bool) -> Void)?
@@ -38,29 +40,21 @@ final class UpdateManager: ObservableObject {
         hasCheckedOnLaunch = true
 
         Task {
-            await performCheck(silent: true)
+            await performCheck(silent: true, fromSettings: false)
         }
     }
 
-    /// 点击工具栏图标：若已检测到新版本直接弹出确认窗口，否则发起在线检查
-    func handleToolbarAction() {
-        if availableRelease != nil {
-            downloadErrorMessage = nil
-            showUpdateSheet = true
-            return
-        }
-        checkForUpdatesManually()
-    }
-
-    /// 手动触发检查更新（系统菜单或工具栏无蓝点时）
-    func checkForUpdatesManually() {
+    /// 手动触发检查更新（系统菜单或设置弹窗）
+    func checkForUpdatesManually(fromSettings: Bool = false) {
         guard !isChecking, !isDownloading else { return }
+        checkFeedbackMessage = nil
+        checkFeedbackIsError = false
         Task {
-            await performCheck(silent: false)
+            await performCheck(silent: false, fromSettings: fromSettings)
         }
     }
 
-    private func performCheck(silent: Bool) async {
+    private func performCheck(silent: Bool, fromSettings: Bool) async {
         isChecking = true
         defer { isChecking = false }
 
@@ -68,6 +62,8 @@ final class UpdateManager: ObservableObject {
             let latest = try await UpdateChecker.fetchLatestRelease()
             if UpdateChecker.isNewerVersion(latest.version, than: currentVersion) {
                 availableRelease = latest
+                checkFeedbackMessage = nil
+                checkFeedbackIsError = false
                 if !silent {
                     downloadErrorMessage = nil
                     showUpdateSheet = true
@@ -75,12 +71,22 @@ final class UpdateManager: ObservableObject {
             } else {
                 availableRelease = nil
                 if !silent {
-                    onToast?("当前已是最新版本（\(currentVersion)）", false)
+                    let message = "当前已是最新版本（\(currentVersion)）"
+                    checkFeedbackMessage = message
+                    checkFeedbackIsError = false
+                    if !fromSettings {
+                        onToast?(message, false)
+                    }
                 }
             }
         } catch {
             if !silent {
-                onToast?("检查更新失败：\(error.localizedDescription)", true)
+                let message = "检查更新失败：\(error.localizedDescription)"
+                checkFeedbackMessage = message
+                checkFeedbackIsError = true
+                if !fromSettings {
+                    onToast?(message, true)
+                }
             }
         }
     }
