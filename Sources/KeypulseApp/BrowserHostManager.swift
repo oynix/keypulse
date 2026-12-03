@@ -47,7 +47,7 @@ enum SupportedBrowser: String, CaseIterable, Identifiable {
 /// 管理 Chromium 浏览器 Native Messaging Host 配置与已授权扩展 ID
 @MainActor
 final class BrowserHostManager: ObservableObject {
-    static let hostName = "com.authenticator.keypulse.host"
+    nonisolated static let hostName = "com.authenticator.keypulse.host"
 
     @Published private(set) var extensionIDs: [String] = []
     @Published var enabledBrowsers: Set<SupportedBrowser> = []
