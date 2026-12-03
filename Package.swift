@@ -14,6 +14,10 @@ let package = Package(
         .executable(
             name: "Keypulse",
             targets: ["KeypulseApp"]
+        ),
+        .executable(
+            name: "KeypulseNativeHost",
+            targets: ["KeypulseNativeHost"]
         )
     ],
     targets: [
@@ -25,6 +29,11 @@ let package = Package(
             name: "KeypulseApp",
             dependencies: ["KeypulseCore"],
             path: "Sources/KeypulseApp"
+        ),
+        .executableTarget(
+            name: "KeypulseNativeHost",
+            dependencies: ["KeypulseCore"],
+            path: "Sources/KeypulseNativeHost"
         ),
         .testTarget(
             name: "KeypulseCoreTests",
