@@ -2,11 +2,13 @@ import Foundation
 import AppKit
 import KeypulseCore
 
-/// 应用更新管理器：负责启动静默检查、手动检查、下载及自动替换安装
+/// 应用更新管理器：负责启动静默检查、手动检查、可取消的带进度下载及自动替换安装
 @MainActor
 final class UpdateManager: ObservableObject {
     @Published private(set) var isChecking: Bool = false
     @Published private(set) var isDownloading: Bool = false
+    @Published private(set) var downloadProgress: Double?
+    @Published private(set) var downloadStatusText: String = ""
     @Published private(set) var availableRelease: AppReleaseInfo?
     @Published var showUpdateSheet: Bool = false
     @Published var downloadErrorMessage: String?
@@ -15,6 +17,8 @@ final class UpdateManager: ObservableObject {
     var onToast: ((String, Bool) -> Void)?
 
     private var hasCheckedOnLaunch: Bool = false
+    private var activeDownloadSession: URLSession?
+    private var activeDownloadTask: URLSessionDownloadTask?
 
     var currentVersion: String {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -86,6 +90,17 @@ final class UpdateManager: ObservableObject {
         NSWorkspace.shared.open(release.htmlURL)
     }
 
+    /// 取消当前正在进行的下载任务
+    func cancelDownload() {
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+        activeDownloadSession?.invalidateAndCancel()
+        activeDownloadSession = nil
+        isDownloading = false
+        downloadProgress = nil
+        downloadStatusText = ""
+    }
+
     /// 下载并安装更新
     func downloadAndInstall(_ release: AppReleaseInfo) {
         guard !isDownloading else { return }
@@ -97,55 +112,127 @@ final class UpdateManager: ObservableObject {
         }
 
         isDownloading = true
+        downloadProgress = nil
+        downloadStatusText = "正在连接下载服务器..."
         downloadErrorMessage = nil
 
-        Task {
+        let fileName = release.assetName ?? "Keypulse-\(release.tagName).zip"
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 300
+
+        let delegate = DownloadSessionDelegate(
+            onProgress: { [weak self] bytesWritten, totalBytes in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isDownloading else { return }
+                    if totalBytes > 0 {
+                        let ratio = min(max(Double(bytesWritten) / Double(totalBytes), 0), 1)
+                        self.downloadProgress = ratio
+                        let percent = Int((ratio * 100).rounded())
+                        self.downloadStatusText = "正在下载 \(percent)%（\(Self.formatByteCount(bytesWritten)) / \(Self.formatByteCount(totalBytes))）"
+                    } else {
+                        self.downloadProgress = nil
+                        self.downloadStatusText = "正在下载（已接收 \(Self.formatByteCount(bytesWritten))）..."
+                    }
+                }
+            },
+            onCompletion: { [weak self] result in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.activeDownloadTask = nil
+                    self.activeDownloadSession?.finishTasksAndInvalidate()
+                    self.activeDownloadSession = nil
+
+                    switch result {
+                    case .success(let stagedZipURL):
+                        await self.handleDownloadedPackage(stagedZipURL: stagedZipURL, fileName: fileName)
+                    case .failure(let error):
+                        let nsError = error as NSError
+                        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                            // 用户主动取消，不显示报错
+                            self.isDownloading = false
+                            self.downloadProgress = nil
+                            self.downloadStatusText = ""
+                            return
+                        }
+                        self.isDownloading = false
+                        self.downloadProgress = nil
+                        self.downloadStatusText = ""
+                        self.downloadErrorMessage = "下载失败：\(error.localizedDescription)（可点击左下角前往浏览器下载）"
+                    }
+                }
+            }
+        )
+
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        var request = URLRequest(url: downloadURL)
+        request.setValue("Keypulse", forHTTPHeaderField: "User-Agent")
+
+        let task = session.downloadTask(with: request)
+        activeDownloadSession = session
+        activeDownloadTask = task
+        task.resume()
+    }
+
+    private func handleDownloadedPackage(stagedZipURL: URL, fileName: String) async {
+        downloadProgress = 1.0
+        downloadStatusText = "正在解压并准备安装..."
+
+        let appBundleURL = Bundle.main.bundleURL
+        let canReplaceInPlace = appBundleURL.pathExtension == "app" &&
+            FileManager.default.isWritableFile(atPath: appBundleURL.deletingLastPathComponent().path)
+
+        if canReplaceInPlace {
             do {
-                let (tempFileURL, response) = try await URLSession.shared.download(from: downloadURL)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    throw UpdateCheckError.httpError(statusCode: http.statusCode)
-                }
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try Self.extractAndPrepareApp(zipURL: stagedZipURL)
+                }.value
 
-                let fileName = release.assetName ?? "Keypulse-\(release.tagName).zip"
-                let appBundleURL = Bundle.main.bundleURL
-                let canReplaceInPlace = appBundleURL.pathExtension == "app" &&
-                    FileManager.default.isWritableFile(atPath: appBundleURL.deletingLastPathComponent().path)
-
-                if canReplaceInPlace {
-                    try installAndRelaunch(zipURL: tempFileURL, fileName: fileName, targetAppURL: appBundleURL)
-                } else {
-                    let savedURL = try saveToDownloads(zipURL: tempFileURL, fileName: fileName)
-                    isDownloading = false
-                    showUpdateSheet = false
-                    NSWorkspace.shared.activateFileViewerSelecting([savedURL])
-                    onToast?("已下载 \(fileName) 到「下载」文件夹", false)
-                }
+                try launchUpdaterAndTerminate(
+                    extractedApp: prepared.extractedApp,
+                    targetAppURL: appBundleURL,
+                    workDir: prepared.workDir
+                )
             } catch {
                 isDownloading = false
-                downloadErrorMessage = "下载或安装失败：\(error.localizedDescription)"
+                downloadProgress = nil
+                downloadStatusText = ""
+                downloadErrorMessage = "安装失败：\(error.localizedDescription)"
+            }
+        } else {
+            do {
+                let savedURL = try await Task.detached(priority: .userInitiated) {
+                    try Self.saveToDownloads(zipURL: stagedZipURL, fileName: fileName)
+                }.value
+                isDownloading = false
+                downloadProgress = nil
+                downloadStatusText = ""
+                showUpdateSheet = false
+                NSWorkspace.shared.activateFileViewerSelecting([savedURL])
+                onToast?("已下载 \(fileName) 到「下载」文件夹", false)
+            } catch {
+                isDownloading = false
+                downloadProgress = nil
+                downloadStatusText = ""
+                downloadErrorMessage = "保存更新包失败：\(error.localizedDescription)"
             }
         }
     }
 
-    /// 解压 zip 并启动后台替换重启脚本
-    private func installAndRelaunch(zipURL: URL, fileName: String, targetAppURL: URL) throws {
+    /// 在后台线程解压 zip 并清除 quarantine 属性
+    private nonisolated static func extractAndPrepareApp(zipURL: URL) throws -> (extractedApp: URL, workDir: URL) {
         let fm = FileManager.default
-        let workDir = fm.temporaryDirectory.appendingPathComponent("KeypulseUpdate-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
-
-        let stagedZip = workDir.appendingPathComponent(fileName)
-        if fm.fileExists(atPath: stagedZip.path) {
-            try fm.removeItem(at: stagedZip)
-        }
-        try fm.moveItem(at: zipURL, to: stagedZip)
-
+        let workDir = zipURL.deletingLastPathComponent()
         let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
-        // 使用与打包对称的 ditto 解压
         let unzipProcess = Process()
         unzipProcess.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        unzipProcess.arguments = ["-x", "-k", stagedZip.path, extractDir.path]
+        unzipProcess.arguments = ["-x", "-k", zipURL.path, extractDir.path]
+        unzipProcess.standardInput = FileHandle.nullDevice
+        unzipProcess.standardOutput = FileHandle.nullDevice
+        unzipProcess.standardError = FileHandle.nullDevice
         try unzipProcess.run()
         unzipProcess.waitUntilExit()
 
@@ -157,7 +244,8 @@ final class UpdateManager: ObservableObject {
             )
         }
 
-        guard let extractedApp = findAppBundle(in: extractDir) else {
+        let contents = (try? fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)) ?? []
+        guard let extractedApp = contents.first(where: { $0.pathExtension == "app" }) else {
             throw NSError(
                 domain: "KeypulseUpdate",
                 code: -1,
@@ -165,21 +253,29 @@ final class UpdateManager: ObservableObject {
             )
         }
 
-        // 移除刚下载更新包的 quarantine 属性，避免替换重启后被系统拦截
         let xattrProcess = Process()
         xattrProcess.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
         xattrProcess.arguments = ["-dr", "com.apple.quarantine", extractedApp.path]
+        xattrProcess.standardInput = FileHandle.nullDevice
+        xattrProcess.standardOutput = FileHandle.nullDevice
+        xattrProcess.standardError = FileHandle.nullDevice
         try? xattrProcess.run()
         xattrProcess.waitUntilExit()
 
+        return (extractedApp, workDir)
+    }
+
+    private func launchUpdaterAndTerminate(extractedApp: URL, targetAppURL: URL, workDir: URL) throws {
         let pid = ProcessInfo.processInfo.processIdentifier
         let script = """
         PID="$1"
         NEW_APP="$2"
         TARGET_APP="$3"
         WORK_DIR="$4"
-        while kill -0 "$PID" 2>/dev/null; do
+        COUNT=0
+        while kill -0 "$PID" 2>/dev/null && [ "$COUNT" -lt 50 ]; do
             sleep 0.2
+            COUNT=$((COUNT + 1))
         done
         rm -rf "$TARGET_APP"
         mv "$NEW_APP" "$TARGET_APP"
@@ -190,22 +286,18 @@ final class UpdateManager: ObservableObject {
         let updater = Process()
         updater.executableURL = URL(fileURLWithPath: "/bin/sh")
         updater.arguments = ["-c", script, "keypulse-updater", "\(pid)", extractedApp.path, targetAppURL.path, workDir.path]
+        updater.standardInput = FileHandle.nullDevice
+        updater.standardOutput = FileHandle.nullDevice
+        updater.standardError = FileHandle.nullDevice
         try updater.run()
 
-        NSApplication.shared.terminate(nil)
-    }
-
-    private func findAppBundle(in directory: URL) -> URL? {
-        let fm = FileManager.default
-        if let contents = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            if let app = contents.first(where: { $0.pathExtension == "app" }) {
-                return app
-            }
+        showUpdateSheet = false
+        DispatchQueue.main.async {
+            NSApplication.shared.terminate(nil)
         }
-        return nil
     }
 
-    private func saveToDownloads(zipURL: URL, fileName: String) throws -> URL {
+    private nonisolated static func saveToDownloads(zipURL: URL, fileName: String) throws -> URL {
         let fm = FileManager.default
         let downloadsDir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         let destURL = downloadsDir.appendingPathComponent(fileName)
@@ -213,6 +305,75 @@ final class UpdateManager: ObservableObject {
             try fm.removeItem(at: destURL)
         }
         try fm.moveItem(at: zipURL, to: destURL)
+        let workDir = zipURL.deletingLastPathComponent()
+        try? fm.removeItem(at: workDir)
         return destURL
+    }
+
+    private static func formatByteCount(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+/// 负责在下载完成回调内立即把临时文件移入工作目录，并回传进度
+private final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate {
+    private let onProgress: (Int64, Int64) -> Void
+    private let onCompletion: (Result<URL, Error>) -> Void
+    private var stagedFileURL: URL?
+
+    init(
+        onProgress: @escaping (Int64, Int64) -> Void,
+        onCompletion: @escaping (Result<URL, Error>) -> Void
+    ) {
+        self.onProgress = onProgress
+        self.onCompletion = onCompletion
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            stagedFileURL = nil
+            return
+        }
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("KeypulseUpdate-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+            let dest = workDir.appendingPathComponent("update.zip")
+            try fm.moveItem(at: location, to: dest)
+            stagedFileURL = dest
+        } catch {
+            stagedFileURL = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            onCompletion(.failure(error))
+            return
+        }
+        if let http = task.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            onCompletion(.failure(UpdateCheckError.httpError(statusCode: http.statusCode)))
+            return
+        }
+        if let stagedFileURL {
+            onCompletion(.success(stagedFileURL))
+        } else {
+            onCompletion(.failure(UpdateCheckError.invalidResponse))
+        }
     }
 }

@@ -14,8 +14,8 @@ struct UpdateSheetView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.accentColor.gradient)
                         .frame(width: 44, height: 44)
-                    Image(systemName: "arrow.down.app.fill")
-                        .font(.system(size: 22, weight: .semibold))
+                    Image(systemName: "icloud.and.arrow.down.fill")
+                        .font(.system(size: 21, weight: .semibold))
                         .foregroundColor(.white)
                 }
 
@@ -54,20 +54,28 @@ struct UpdateSheetView: View {
             }
 
             if updateManager.isDownloading {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("正在下载并准备安装，完成后将自动重启 Keypulse...")
+                VStack(alignment: .leading, spacing: 6) {
+                    if let progress = updateManager.downloadProgress {
+                        ProgressView(value: progress, total: 1.0)
+                            .progressViewStyle(.linear)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
+
+                    Text(updateManager.downloadStatusText)
                         .font(.caption)
                         .foregroundColor(.secondary)
+                        .monospacedDigit()
                 }
             } else if let errorMessage = updateManager.downloadErrorMessage {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(.orange)
                     Text(errorMessage)
                         .font(.caption)
                         .foregroundColor(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -80,10 +88,13 @@ struct UpdateSheetView: View {
 
                 Spacer()
 
-                Button("稍后再说") {
-                    dismiss()
+                Button(updateManager.isDownloading ? "取消下载" : "稍后再说") {
+                    if updateManager.isDownloading {
+                        updateManager.cancelDownload()
+                    } else {
+                        dismiss()
+                    }
                 }
-                .disabled(updateManager.isDownloading)
 
                 Button(release.downloadURL != nil ? "下载并安装" : "前往下载") {
                     updateManager.downloadAndInstall(release)
@@ -94,5 +105,10 @@ struct UpdateSheetView: View {
         }
         .padding(20)
         .frame(width: 440)
+        .onDisappear {
+            if updateManager.isDownloading {
+                updateManager.cancelDownload()
+            }
+        }
     }
 }
