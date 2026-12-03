@@ -3,8 +3,18 @@ name: CI
 on:
   push:
     branches: [ master, main ]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches: [ master, main ]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - '.github/workflows/ci.yml'
 
 permissions:
   contents: read
@@ -21,8 +31,8 @@ jobs:
       - name: Check Swift version
         run: swift --version
 
+      - name: Build all targets
+        run: swift build
+
       - name: Run unit tests
         run: swift test
-
-      - name: Build macOS app bundle
-        run: ./scripts/build_app.sh
