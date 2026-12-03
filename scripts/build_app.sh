@@ -31,17 +31,19 @@ ICNS_PATH="$RESOURCES_DIR/AppIcon.icns"
 
 cd "$PROJECT_DIR"
 
+HOST_BIN_NAME="KeypulseNativeHost"
+
 build_single_arch() {
     local target_arch="$1"
     echo "🔨 正在编译 Release 版本 ($target_arch)..." >&2
     swift build --disable-sandbox -c release --arch "$target_arch" >&2
-    local bin_path
-    bin_path="$(swift build --disable-sandbox -c release --arch "$target_arch" --show-bin-path)/${APP_NAME}"
-    if [[ ! -f "$bin_path" ]]; then
-        echo "❌ 未找到编译产物：$bin_path" >&2
+    local bin_dir
+    bin_dir="$(swift build --disable-sandbox -c release --arch "$target_arch" --show-bin-path)"
+    if [[ ! -f "$bin_dir/${APP_NAME}" || ! -f "$bin_dir/${HOST_BIN_NAME}" ]]; then
+        echo "❌ 未找到编译产物：$bin_dir" >&2
         exit 1
     fi
-    echo "$bin_path"
+    echo "$bin_dir"
 }
 
 # 若尚未准备自定义图标，自动生成默认 1024x1024 图标
@@ -55,14 +57,16 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$ICONSET_DIR"
 
 case "$ARCH" in
     arm64|x86_64)
-        BIN_PATH="$(build_single_arch "$ARCH")"
-        cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
+        BIN_DIR="$(build_single_arch "$ARCH")"
+        cp "$BIN_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
+        cp "$BIN_DIR/$HOST_BIN_NAME" "$MACOS_DIR/$HOST_BIN_NAME"
         ;;
     universal)
-        ARM64_BIN="$(build_single_arch arm64)"
-        X86_64_BIN="$(build_single_arch x86_64)"
+        ARM64_DIR="$(build_single_arch arm64)"
+        X86_64_DIR="$(build_single_arch x86_64)"
         echo "🧬 正在合并 Universal Binary (arm64 + x86_64)..."
-        lipo -create "$ARM64_BIN" "$X86_64_BIN" -output "$MACOS_DIR/$APP_NAME"
+        lipo -create "$ARM64_DIR/$APP_NAME" "$X86_64_DIR/$APP_NAME" -output "$MACOS_DIR/$APP_NAME"
+        lipo -create "$ARM64_DIR/$HOST_BIN_NAME" "$X86_64_DIR/$HOST_BIN_NAME" -output "$MACOS_DIR/$HOST_BIN_NAME"
         ;;
     *)
         echo "❌ 不支持的架构参数：$ARCH（可选：arm64、x86_64、universal）"
