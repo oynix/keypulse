@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Keypulse</title>
+  <style>
+    body {
+      margin: 0;
+      width: 310px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      color: #1d1d1f;
+      background: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        color: #f5f5f7;
+        background: #1e1e22;
+      }
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .status {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(128, 128, 128, 0.14);
+      font-weight: 500;
+    }
+    .status.ok {
+      color: #34c759;
+      background: rgba(52, 199, 89, 0.14);
+    }
+    .status.warn {
+      color: #ff9500;
+      background: rgba(255, 149, 0, 0.14);
+    }
+    .content {
+      padding: 12px 14px 14px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .id-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .ext-id {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(128, 128, 128, 0.12);
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11px;
+      word-break: break-all;
+      user-select: all;
+    }
+    .primary-btn {
+      border: none;
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #fff;
+      background: #007aff;
+      cursor: pointer;
+    }
+    .primary-btn:hover {
+      background: #0066d6;
+    }
+    .full-btn {
+      margin-top: 10px;
+      width: 100%;
+    }
+    .muted {
+      opacity: 0.72;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title">Keypulse</div>
+    <div id="status" class="status">检测中...</div>
+  </div>
+  <div class="content">
+    <div id="desc">正在连接本地 Keypulse 服务...</div>
+
+    <div id="unlockBox" style="display:none;">
+      <button id="unlockBtn" class="primary-btn full-btn" type="button">打开 Keypulse 解锁</button>
+    </div>
+
+    <div id="setupBox" style="display:none;">
+      <div class="muted">当前扩展 ID（粘贴到 Keypulse「设置 → 浏览器扩展集成」即可授权）：</div>
+      <div class="id-row">
+        <div id="extId" class="ext-id"></div>
+        <button id="copyBtn" class="primary-btn" type="button">复制 ID</button>
+      </div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
