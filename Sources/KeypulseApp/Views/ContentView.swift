@@ -6,6 +6,7 @@ import KeypulseCore
 /// 主窗口界面
 struct ContentView: View {
     @ObservedObject var store: AccountStore
+    @ObservedObject var updateManager: UpdateManager
 
     @State private var searchText: String = ""
     @State private var showingAddSheet: Bool = false
@@ -155,6 +156,27 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
+                    updateManager.handleToolbarAction()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .opacity(updateManager.isChecking ? 0.5 : 1.0)
+                        if updateManager.hasAvailableUpdate {
+                            Circle()
+                                .fill(Color.blue)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+                    .accessibilityLabel("检查更新")
+                }
+                .disabled(updateManager.isChecking || updateManager.isDownloading)
+                .help(
+                    updateManager.availableRelease.map { "发现新版本 \($0.version)，点击查看更新" }
+                        ?? (updateManager.isChecking ? "正在检查更新..." : "检查更新")
+                )
+
+                Button {
                     importJSON()
                 } label: {
                     Label("导入 JSON", systemImage: "square.and.arrow.down")
@@ -217,6 +239,17 @@ struct ContentView: View {
             }
         } message: {
             Text("删除后将无法恢复该密钥，建议先导出 JSON 备份。")
+        }
+        .sheet(isPresented: $updateManager.showUpdateSheet) {
+            if let release = updateManager.availableRelease {
+                UpdateSheetView(updateManager: updateManager, release: release)
+            }
+        }
+        .onAppear {
+            updateManager.onToast = { message, isError in
+                showToast(message, isError: isError)
+            }
+            updateManager.checkOnLaunchIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .openAddAccountSheet)) { _ in
             showingAddSheet = true

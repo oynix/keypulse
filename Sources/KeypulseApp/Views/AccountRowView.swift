@@ -234,6 +234,8 @@ private struct LiveTOTPCodeView: View {
                             Text("已复制")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(.green)
+                                .lineLimit(1)
+                                .fixedSize()
                         } else if isHovered {
                             Image(systemName: "doc.on.doc")
                                 .font(.system(size: 10))
@@ -241,9 +243,11 @@ private struct LiveTOTPCodeView: View {
                             Text("点击复制")
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                     }
-                    .frame(height: 13)
+                    .frame(height: 16)
                 }
 
                 // 圆形倒计时进度环

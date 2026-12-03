@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct KeypulseApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AccountStore()
+    @StateObject private var updateManager = UpdateManager()
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -70,7 +71,7 @@ struct KeypulseApp: App {
 
     var body: some Scene {
         Window("Keypulse", id: "main") {
-            ContentView(store: store)
+            ContentView(store: store, updateManager: updateManager)
                 .frame(minWidth: 520, minHeight: 520)
                 .onAppear {
                     NSApplication.shared.setActivationPolicy(.regular)
@@ -79,6 +80,13 @@ struct KeypulseApp: App {
         }
         .defaultSize(width: 580, height: 660)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("检查更新...") {
+                    updateManager.checkForUpdatesManually()
+                }
+                .disabled(updateManager.isChecking || updateManager.isDownloading)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("添加账号...") {
                     NotificationCenter.default.post(name: .openAddAccountSheet, object: nil)
