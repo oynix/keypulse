@@ -14,8 +14,7 @@ struct MenuBarContentView: View {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return store.accounts }
         return store.accounts.filter {
-            $0.issuer.localizedCaseInsensitiveContains(keyword) ||
-            $0.accountName.localizedCaseInsensitiveContains(keyword)
+            AccountSearchMatcher.matches($0, query: keyword)
         }
     }
 

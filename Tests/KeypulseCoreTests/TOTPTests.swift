@@ -176,4 +176,43 @@ final class TOTPTests: XCTestCase {
         let reloadedStore = AccountStore(storageURL: storageURL)
         XCTAssertEqual(reloadedStore.accounts.map(\.issuer), ["Third", "First", "Second"])
     }
+
+    func testPinyinSearchMatching() {
+        let tencent = TOTPAccount(
+            issuer: "腾讯云",
+            accountName: "admin@qq.com",
+            secret: "JBSWY3DPEHPK3PXP"
+        )
+        let aliyun = TOTPAccount(
+            issuer: "阿里云 Cloud",
+            accountName: "ops@example.com",
+            secret: "JBSWY3DPEHPK3PXP"
+        )
+
+        // 全拼与前缀匹配
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "teng"))
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "tengxun"))
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "TENGXUNYUN"))
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "xun yun"))
+
+        // 拼音首字母匹配
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "txy"))
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "tx"))
+
+        // 原文与账号名匹配
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "腾讯"))
+        XCTAssertTrue(AccountSearchMatcher.matches(tencent, query: "admin"))
+
+        // 中英混合与多词匹配
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "ali"))
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "aly"))
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "alyc"))
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "cloud"))
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "aliyuncloud"))
+        XCTAssertTrue(AccountSearchMatcher.matches(aliyun, query: "ali cloud"))
+
+        // 不相关关键词不命中
+        XCTAssertFalse(AccountSearchMatcher.matches(tencent, query: "baidu"))
+        XCTAssertFalse(AccountSearchMatcher.matches(tencent, query: "华为"))
+    }
 }

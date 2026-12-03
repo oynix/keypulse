@@ -28,13 +28,11 @@ struct ContentView: View {
     }
 
     private var filteredAccounts: [TOTPAccount] {
-        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else {
+        guard isSearching else {
             return store.accounts
         }
         return store.accounts.filter {
-            $0.issuer.localizedCaseInsensitiveContains(keyword) ||
-            $0.accountName.localizedCaseInsensitiveContains(keyword)
+            AccountSearchMatcher.matches($0, query: searchText)
         }
     }
 
