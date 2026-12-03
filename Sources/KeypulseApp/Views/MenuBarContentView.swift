@@ -11,6 +11,13 @@ struct MenuBarContentView: View {
     @State private var searchText: String = ""
     @State private var copiedID: UUID?
     @State private var menuBarWindowBox = WeakWindowBox()
+    @State private var isHoveringOpenMain = false
+    @State private var isHoveringQuit = false
+
+    private let maxVisibleRows = 5
+    private let rowHeight: CGFloat = 48
+    private let dividerHeight: CGFloat = 1
+    private let listVerticalPadding: CGFloat = 6
 
     private var filteredAccounts: [TOTPAccount] {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,23 +27,75 @@ struct MenuBarContentView: View {
         }
     }
 
+    private var listHeight: CGFloat {
+        let visibleCount = min(filteredAccounts.count, maxVisibleRows)
+        guard visibleCount > 0 else { return 0 }
+        let rowsTotal = CGFloat(visibleCount) * rowHeight
+        let dividersTotal = CGFloat(max(visibleCount - 1, 0)) * dividerHeight
+        return rowsTotal + dividersTotal + listVerticalPadding * 2
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Image(systemName: "lock.shield.fill")
                     .foregroundColor(.accentColor)
                 Text("Keypulse")
                     .font(.headline)
                     .foregroundColor(.primary)
                 Spacer()
-                Button("打开主窗口") {
-                    openMainWindow()
+
+                HStack(spacing: 6) {
+                    Button {
+                        openMainWindow()
+                    } label: {
+                        Text("打开主窗口")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(isHoveringOpenMain ? .primary : .primary.opacity(0.8))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isHoveringOpenMain ? Color.primary.opacity(0.08) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            isHoveringOpenMain = hovering
+                        }
+                    }
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 1, height: 12)
+
+                    Button {
+                        NSApplication.shared.terminate(nil)
+                    } label: {
+                        Image(systemName: "power")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(isHoveringQuit ? .red : .primary.opacity(0.6))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isHoveringQuit ? Color.red.opacity(0.12) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("退出 Keypulse")
+                    .accessibilityLabel("退出 Keypulse")
+                    .onHover { hovering in
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            isHoveringQuit = hovering
+                        }
+                    }
                 }
-                .buttonStyle(.link)
-                .font(.caption)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
 
             if !store.accounts.isEmpty {
                 TextField("快速搜索...", text: $searchText)
@@ -73,7 +132,8 @@ struct MenuBarContentView: View {
                                     account: account,
                                     code: code,
                                     remaining: remaining,
-                                    isCopied: copiedID == account.id
+                                    isCopied: copiedID == account.id,
+                                    rowHeight: rowHeight
                                 ) {
                                     let pb = NSPasteboard.general
                                     pb.clearContents()
@@ -92,6 +152,7 @@ struct MenuBarContentView: View {
 
                                 if index < filteredAccounts.count - 1 {
                                     Divider()
+                                        .frame(height: dividerHeight)
                                         .opacity(0.35)
                                         .padding(.leading, 48)
                                         .padding(.trailing, 10)
@@ -99,25 +160,11 @@ struct MenuBarContentView: View {
                             }
                         }
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, listVerticalPadding)
                     }
-                    .frame(maxHeight: 340)
+                    .frame(height: listHeight)
                 }
             }
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("退出") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundColor(.primary.opacity(0.65))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
         }
         .frame(width: 340)
         .background(
@@ -200,6 +247,7 @@ private struct MenuBarAccountRow: View {
     let code: String
     let remaining: Int
     let isCopied: Bool
+    let rowHeight: CGFloat
     let onCopy: () -> Void
 
     @State private var isHovered = false
@@ -272,7 +320,7 @@ private struct MenuBarAccountRow: View {
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .frame(height: rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
