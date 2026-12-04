@@ -24,12 +24,10 @@ final class NativeHostServiceTests: XCTestCase {
 
         XCTAssertTrue(response.ok)
         XCTAssertEqual(response.matchedCount, 1)
-        XCTAssertEqual(response.items?.count, 2)
-        // 匹配当前站点的账号必须排在第一位
+        // 有命中当前站点的账号时，默认仅返回命中的条目，不混入其他站点
+        XCTAssertEqual(response.items?.count, 1)
         XCTAssertEqual(response.items?.first?.title, "GitHub")
         XCTAssertEqual(response.items?.first?.matched, true)
-        XCTAssertEqual(response.items?.last?.title, "Cloudflare")
-        XCTAssertEqual(response.items?.last?.matched, false)
 
         // 严格校验序列化 JSON 中绝不包含任何明文密钥
         let jsonData = try JSONEncoder().encode(response)
@@ -88,5 +86,41 @@ final class NativeHostServiceTests: XCTestCase {
         let decoded = try decoder.decode(TOTPAccount.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(decoded.domains, [])
         XCTAssertEqual(decoded.issuer, "GitHub")
+    }
+
+    func testQueryFiltersAccountsWithExplicitDomains() {
+        let accounts = [
+            TOTPAccount(issuer: "GitHub", accountName: "alice", secret: "JBSWY3DPEHPK3PXP", domains: ["github.com"]),
+            TOTPAccount(issuer: "Backblaze", accountName: "bob", secret: "GEZDGNBVGY3TQOJQ", domains: ["backblaze.com"]),
+            TOTPAccount(issuer: "Generic", accountName: "charlie", secret: "JBSWY3DPEHPK3PXP", domains: [])
+        ]
+
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 访问 github.com：已有命中当前站点的 GitHub，仅返回 GitHub，不混入其他未配置域名或绑定其他域名的账号
+        let ghResp = NativeHostService.handle(
+            request: NativeHostRequest(action: "query", host: "github.com", query: nil),
+            accounts: accounts,
+            at: date
+        )
+        XCTAssertTrue(ghResp.ok)
+        XCTAssertEqual(ghResp.items?.map(\.title), ["GitHub"])
+        XCTAssertEqual(ghResp.items?.first?.matched, true)
+
+        // 访问不相关域名：已填写 domains 的 GitHub 和 Backblaze 均不返回
+        let otherResp = NativeHostService.handle(
+            request: NativeHostRequest(action: "query", host: "example.org", query: nil),
+            accounts: accounts,
+            at: date
+        )
+        XCTAssertEqual(otherResp.items?.map(\.title), ["Generic"])
+
+        // 在 github.com 上输入搜索词时，依然过滤掉绑定了其他域名的账号
+        let searchResp = NativeHostService.handle(
+            request: NativeHostRequest(action: "query", host: "github.com", query: "bob"),
+            accounts: accounts,
+            at: date
+        )
+        XCTAssertEqual(searchResp.items?.count, 0)
     }
 }

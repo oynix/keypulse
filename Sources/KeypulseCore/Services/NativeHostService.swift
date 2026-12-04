@@ -160,10 +160,10 @@ public enum NativeHostService {
         return false
     }
 
-    /// 2FA 域名匹配：优先使用自定义配置域名，再回退 issuer/accountName 关键词
+    /// 2FA 域名匹配：若账号已配置自定义域名，仅严格按配置域名匹配；未配置时回退 issuer/accountName 关键词
     public static func matchesHost(_ account: TOTPAccount, host: String) -> Bool {
-        if matchesStrictHost(account, host: host) {
-            return true
+        if !account.domains.isEmpty {
+            return matchesStrictHost(account, host: host)
         }
 
         let normalizedHost = normalizeHost(host)
@@ -251,6 +251,13 @@ public enum NativeHostService {
             var otherItems: [NativeHostAccountItem] = []
 
             for account in filtered {
+                // 若账号显式配置了匹配域名，在有页面域名上下文时仅域名匹配才返回
+                if !host.isEmpty && !account.domains.isEmpty {
+                    guard matchesStrictHost(account, host: host) else {
+                        continue
+                    }
+                }
+
                 let code = (try? TOTPGenerator.generateCode(for: account, at: date)) ?? "------"
                 let remaining = TOTPGenerator.remainingSeconds(period: account.period, at: date)
                 let isMatched = !host.isEmpty && matchesHost(account, host: host)
@@ -273,10 +280,18 @@ public enum NativeHostService {
                 }
             }
 
+            // 当存在匹配当前站点的验证码且未手动搜索时，仅返回匹配当前站点的条目，避免混入其他无关站点
+            let resultItems: [NativeHostAccountItem]
+            if query.isEmpty && !matchedItems.isEmpty {
+                resultItems = matchedItems
+            } else {
+                resultItems = matchedItems + otherItems
+            }
+
             return NativeHostResponse(
                 ok: true,
                 state: "unlocked",
-                items: matchedItems + otherItems,
+                items: resultItems,
                 matchedCount: matchedItems.count
             )
 

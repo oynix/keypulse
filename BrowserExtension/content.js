@@ -52,6 +52,7 @@
   let hostContainer = null;
   let shadowRoot = null;
   let currentItems = [];
+  let currentMatchedCount = 0;
   let currentCredentials = [];
   let currentQuery = "";
   let currentStateError = null; // { kind: "disconnected" | "locked" | "needs_setup" | "error", message: string }
@@ -624,7 +625,8 @@
     if (!listEl) return;
 
     brandTitle.textContent = activeMode === "credentials" ? "Keypulse 登录凭据" : "Keypulse 验证码";
-    searchWrap.style.display = activeMode === "totp" && !currentStateError ? "block" : "none";
+    const shouldShowSearch = activeMode === "totp" && !currentStateError && (currentMatchedCount === 0 || Boolean(currentQuery));
+    searchWrap.style.display = shouldShowSearch ? "block" : "none";
 
     if (currentStateError) {
       renderStateError(listEl);
@@ -809,11 +811,13 @@
         if (err) {
           currentStateError = err;
           currentItems = [];
+          currentMatchedCount = 0;
           renderList();
           return;
         }
         currentStateError = null;
         currentItems = response.items || [];
+        currentMatchedCount = response.matchedCount || 0;
         renderList();
       }
     );
