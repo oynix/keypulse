@@ -31,7 +31,7 @@
 
   const EXCLUDED_OTP_SELF_KEYWORDS = [
     "email", "e-mail", "username", "user-name", "userid", "passwd",
-    "search", "zip", "postal", "address", "card-number", "credit",
+    "search", "zip", "postal", "street-address", "card-number", "credit",
     "cvv", "cvc", "coupon", "promo", "discount", "referral", "invite",
     "country-code", "country_code", "countrycode", "area-code", "area_code",
     "postal-code", "postal_code", "postalcode", "zip-code", "zip_code", "zipcode",
@@ -39,8 +39,10 @@
   ];
 
   const EXCLUDED_CRED_SELF_KEYWORDS = [
-    "search", "query", "keyword", "filter", "zip", "postal", "address",
-    "card", "cvv", "cvc", "coupon", "promo", "invite", "captcha", "图形验证码", "搜索"
+    "search", "query", "keyword", "filter", "zip", "postal",
+    "street-address", "street_address", "shipping-address", "billing-address", "mailing-address",
+    "card-number", "card_number", "cardnumber", "credit-card", "creditcard",
+    "cvv", "cvc", "coupon", "promo", "invite", "captcha", "图形验证码", "搜索"
   ];
 
   let activeInput = null;
@@ -186,13 +188,14 @@
     const autocomplete = (input.getAttribute("autocomplete") || "").toLowerCase();
     if (EXCLUDED_AUTOCOMPLETE.has(autocomplete)) return false;
 
+    // 明确的语义属性直接命中（如 GitHub 的 autocomplete="username" 或 type="email"）
+    if (type === "email" || autocomplete.includes("username") || autocomplete.includes("email")) {
+      return true;
+    }
+
     const selfHints = collectSelfHintText(input);
     if (EXCLUDED_CRED_SELF_KEYWORDS.some((kw) => selfHints.includes(kw))) {
       return false;
-    }
-
-    if (type === "email" || autocomplete.includes("username") || autocomplete.includes("email")) {
-      return true;
     }
 
     if (USERNAME_KEYWORDS.some((kw) => selfHints.includes(kw))) {
