@@ -297,8 +297,9 @@ public enum NativeHostService {
 
         case "query_credentials":
             let host = request.host ?? ""
-            // 用户名与密码必须严格匹配域名，且仅返回同时设置了用户名和密码的条目
+            // 用户名与密码必须严格匹配域名，且仅返回非安全笔记、同时设置了用户名和密码的条目
             let matchedCredentials: [NativeHostCredentialItem] = accounts.compactMap { account in
+                guard !account.isSecureNote else { return nil }
                 guard matchesStrictHost(account, host: host) else { return nil }
                 guard !account.accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && account.hasPassword else {
                     return nil

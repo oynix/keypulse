@@ -5,12 +5,19 @@ import KeypulseCore
 
 /// 主窗口界面
 struct ContentView: View {
+    private enum ItemCategoryFilter: String, CaseIterable, Identifiable {
+        case login = "账号"
+        case secureNote = "安全笔记"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var store: AccountStore
     @ObservedObject var biometricManager: BiometricAuthManager
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var browserHostManager: BrowserHostManager
 
     @State private var searchText: String = ""
+    @State private var selectedCategory: ItemCategoryFilter = .login
     @State private var showingAddSheet: Bool = false
     @State private var showingSettingsSheet: Bool = false
     @State private var editingAccount: TOTPAccount?
@@ -31,11 +38,20 @@ struct ContentView: View {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var categoryAccounts: [TOTPAccount] {
+        switch selectedCategory {
+        case .login:
+            return store.accounts.filter { !$0.isSecureNote }
+        case .secureNote:
+            return store.accounts.filter { $0.isSecureNote }
+        }
+    }
+
     private var filteredAccounts: [TOTPAccount] {
         guard isSearching else {
-            return store.accounts
+            return categoryAccounts
         }
-        return store.accounts.filter {
+        return categoryAccounts.filter {
             AccountSearchMatcher.matches($0, query: searchText)
         }
     }
@@ -87,7 +103,10 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showingAddSheet) {
-            AccountEditorView(mode: .add) { newAccount in
+            AccountEditorView(
+                mode: .add,
+                defaultItemType: selectedCategory == .secureNote ? .secureNote : .login
+            ) { newAccount in
                 do {
                     try store.add(newAccount)
                     showToast("已添加 \(newAccount.displayTitle)")
@@ -189,36 +208,49 @@ struct ContentView: View {
 
     private var unlockedContentView: some View {
         VStack(spacing: 0) {
-            // 顶部搜索与统计栏
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundColor(.secondary)
-                    TextField("搜索服务或账号...", text: $searchText)
-                        .textFieldStyle(.plain)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(.secondary)
+            // 顶部搜索、分类筛选与统计栏
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundColor(.secondary)
+                        TextField(
+                            selectedCategory == .secureNote ? "搜索安全笔记标题..." : "搜索服务或账号...",
+                            text: $searchText
+                        )
+                            .textFieldStyle(.plain)
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                    )
+
+                    Text("\(filteredAccounts.count) \(selectedCategory == .secureNote ? "条笔记" : "个账号")")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                }
+
+                Picker("分类标签", selection: $selectedCategory) {
+                    ForEach(ItemCategoryFilter.allCases) { category in
+                        Text(category.rawValue).tag(category)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                )
-
-                Text("\(filteredAccounts.count) 个账号")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
+                .labelsHidden()
+                .pickerStyle(.segmented)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -227,7 +259,7 @@ struct ContentView: View {
 
             // 主体内容
             ZStack(alignment: .bottom) {
-                if store.accounts.isEmpty {
+                if categoryAccounts.isEmpty {
                     emptyStateView
                 } else if filteredAccounts.isEmpty {
                     noSearchResultView
@@ -241,7 +273,7 @@ struct ContentView: View {
                                 AccountRowView(
                                     account: account,
                                     isCopied: copiedAccountID == account.id,
-                                    canReorder: !isSearching && store.accounts.count > 1,
+                                    canReorder: !isSearching && categoryAccounts.count > 1,
                                     isDragging: isDragging,
                                     onCopy: { code in
                                         copyToClipboard(code)
@@ -252,6 +284,11 @@ struct ContentView: View {
                                         copyToClipboard(pwd)
                                         markCopied(account.id)
                                         showToast("已复制 \(account.displayTitle) 的密码")
+                                    },
+                                    onCopyNote: { content in
+                                        copyToClipboard(content)
+                                        markCopied(account.id)
+                                        showToast("已复制 \(account.displayTitle) 的保密内容")
                                     },
                                     onEdit: {
                                         editingAccount = account
@@ -305,14 +342,18 @@ struct ContentView: View {
 
     private var emptyStateView: some View {
         VStack(spacing: 16) {
-            Image(systemName: "lock.shield.fill")
+            Image(systemName: selectedCategory == .secureNote ? "lock.doc.fill" : "lock.shield.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(.tint)
+                .foregroundStyle(selectedCategory == .secureNote ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tint))
 
             VStack(spacing: 6) {
-                Text("还没有验证器账号")
+                Text(selectedCategory == .secureNote ? "还没有安全笔记" : "还没有账号")
                     .font(.title3.weight(.semibold))
-                Text("添加 Base32 密钥、粘贴 otpauth:// 链接，或导入已有 JSON 备份")
+                Text(
+                    selectedCategory == .secureNote
+                        ? "使用 AES-256-GCM 加密保存恢复码（Recovery Codes）、密钥片段等保密纯文本"
+                        : "添加登录账密、Base32 密钥或粘贴 otpauth:// 链接，也可在设置中导入 JSON 备份"
+                )
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -457,9 +498,10 @@ struct ContentView: View {
 
     private func handleDragChanged(for accountID: UUID, value: DragGesture.Value) {
         guard !isSearching, !isSettlingDrag else { return }
+        let items = categoryAccounts
 
         if draggingAccountID != accountID {
-            guard let originIndex = store.accounts.firstIndex(where: { $0.id == accountID }) else {
+            guard let originIndex = items.firstIndex(where: { $0.id == accountID }) else {
                 return
             }
             draggingAccountID = accountID
@@ -470,9 +512,9 @@ struct ContentView: View {
         // 被拖拽卡片直接跟手，无动画延迟、无布局突变，彻底杜绝上下跳动
         dragTranslationY = value.translation.height
 
-        guard let origin = draggingOriginIndex, !store.accounts.isEmpty else { return }
+        guard let origin = draggingOriginIndex, !items.isEmpty else { return }
         let deltaSlots = Int((dragTranslationY / stepHeight).rounded())
-        let clampedTarget = max(0, min(store.accounts.count - 1, origin + deltaSlots))
+        let clampedTarget = max(0, min(items.count - 1, origin + deltaSlots))
 
         if clampedTarget != draggingTargetIndex {
             withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.86)) {
@@ -482,12 +524,17 @@ struct ContentView: View {
     }
 
     private func handleDragEnded() {
+        let items = categoryAccounts
         guard let origin = draggingOriginIndex,
-              let target = draggingTargetIndex else {
+              let target = draggingTargetIndex,
+              items.indices.contains(origin),
+              items.indices.contains(target) else {
             resetDragStateWithoutAnimation()
             return
         }
 
+        let movedID = items[origin].id
+        let targetID = items[target].id
         isSettlingDrag = true
         let finalOffset = CGFloat(target - origin) * stepHeight
 
@@ -496,13 +543,13 @@ struct ContentView: View {
             dragTranslationY = finalOffset
         }
 
-        // 吸合完成后在无动画事务中提交数组顺序并归零偏移，实现零闪烁落位
+        // 吸合完成后在无动画事务中按条目 ID 提交顺序并归零偏移，实现零闪烁落位
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 if origin != target {
-                    store.move(fromIndex: origin, toIndex: target, persist: true)
+                    store.move(accountID: movedID, toTargetID: targetID)
                 }
                 resetDragStateWithoutAnimation()
             }

@@ -222,44 +222,64 @@ public final class AccountStore: ObservableObject {
 
     // MARK: - CRUD 操作
 
-    /// 添加新账号（支持仅密码、仅 2FA 或密码 + 2FA）
+    /// 添加新条目（支持登录账号/2FA 与安全笔记）
     public func add(_ account: TOTPAccount) throws {
         guard vaultState == .unlocked else {
             throw AccountStoreError.vaultLocked
         }
-        let normalizedSecret = Base32.normalize(account.secret)
-        if !normalizedSecret.isEmpty {
-            _ = try Base32.decode(normalizedSecret)
-        }
-        guard !normalizedSecret.isEmpty || !account.password.isEmpty else {
-            throw AccountStoreError.emptyCredentials
+        var newAccount = account
+        if account.isSecureNote {
+            guard !account.issuer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  account.hasNotes else {
+                throw AccountStoreError.emptyCredentials
+            }
+            newAccount.secret = ""
+            newAccount.password = ""
+            newAccount.domains = []
+        } else {
+            let normalizedSecret = Base32.normalize(account.secret)
+            if !normalizedSecret.isEmpty {
+                _ = try Base32.decode(normalizedSecret)
+            }
+            guard !normalizedSecret.isEmpty || !account.password.isEmpty else {
+                throw AccountStoreError.emptyCredentials
+            }
+            newAccount.secret = normalizedSecret
         }
 
-        var newAccount = account
-        newAccount.secret = normalizedSecret
         newAccount.createdAt = Date()
         newAccount.updatedAt = Date()
         accounts.append(newAccount)
         try saveToDisk()
     }
 
-    /// 修改已有账号
+    /// 修改已有条目
     public func update(_ account: TOTPAccount) throws {
         guard vaultState == .unlocked else {
             throw AccountStoreError.vaultLocked
         }
-        let normalizedSecret = Base32.normalize(account.secret)
-        if !normalizedSecret.isEmpty {
-            _ = try Base32.decode(normalizedSecret)
-        }
-        guard !normalizedSecret.isEmpty || !account.password.isEmpty else {
-            throw AccountStoreError.emptyCredentials
+        var updated = account
+        if account.isSecureNote {
+            guard !account.issuer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  account.hasNotes else {
+                throw AccountStoreError.emptyCredentials
+            }
+            updated.secret = ""
+            updated.password = ""
+            updated.domains = []
+        } else {
+            let normalizedSecret = Base32.normalize(account.secret)
+            if !normalizedSecret.isEmpty {
+                _ = try Base32.decode(normalizedSecret)
+            }
+            guard !normalizedSecret.isEmpty || !account.password.isEmpty else {
+                throw AccountStoreError.emptyCredentials
+            }
+            updated.secret = normalizedSecret
         }
         guard let index = accounts.firstIndex(where: { $0.id == account.id }) else {
             return
         }
-        var updated = account
-        updated.secret = normalizedSecret
         updated.createdAt = accounts[index].createdAt
         updated.updatedAt = Date()
         accounts[index] = updated
@@ -338,31 +358,43 @@ public final class AccountStore: ObservableObject {
         var skippedCount = 0
 
         for item in incoming {
-            let normalizedSecret = Base32.normalize(item.secret)
-            if !normalizedSecret.isEmpty {
-                guard Base32.isValid(normalizedSecret) else {
+            var cleanItem = item
+            if item.isSecureNote {
+                guard !item.issuer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.hasNotes else {
                     skippedCount += 1
                     continue
                 }
-            }
-            guard !normalizedSecret.isEmpty || !item.password.isEmpty else {
-                skippedCount += 1
-                continue
+                cleanItem.secret = ""
+                cleanItem.password = ""
+                cleanItem.domains = []
+            } else {
+                let normalizedSecret = Base32.normalize(item.secret)
+                if !normalizedSecret.isEmpty {
+                    guard Base32.isValid(normalizedSecret) else {
+                        skippedCount += 1
+                        continue
+                    }
+                }
+                guard !normalizedSecret.isEmpty || !item.password.isEmpty else {
+                    skippedCount += 1
+                    continue
+                }
+                cleanItem.secret = normalizedSecret
             }
 
             let alreadyExists = accounts.contains { existing in
-                existing.id == item.id ||
-                (existing.secret == normalizedSecret &&
-                 existing.password == item.password &&
-                 existing.issuer.caseInsensitiveCompare(item.issuer) == .orderedSame &&
-                 existing.accountName.caseInsensitiveCompare(item.accountName) == .orderedSame)
+                existing.id == cleanItem.id ||
+                (existing.itemType == cleanItem.itemType &&
+                 existing.secret == cleanItem.secret &&
+                 existing.password == cleanItem.password &&
+                 existing.notes == cleanItem.notes &&
+                 existing.issuer.caseInsensitiveCompare(cleanItem.issuer) == .orderedSame &&
+                 existing.accountName.caseInsensitiveCompare(cleanItem.accountName) == .orderedSame)
             }
 
             if alreadyExists {
                 skippedCount += 1
             } else {
-                var cleanItem = item
-                cleanItem.secret = normalizedSecret
                 accounts.append(cleanItem)
                 importedCount += 1
             }

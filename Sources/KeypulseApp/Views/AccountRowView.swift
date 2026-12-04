@@ -28,6 +28,7 @@ struct AccountRowView: View {
     let isDragging: Bool
     let onCopy: (String) -> Void
     let onCopyPassword: (String) -> Void
+    let onCopyNote: (String) -> Void
     let onEdit: () -> Void
     let onCopyURI: () -> Void
     let onDelete: () -> Void
@@ -98,15 +99,21 @@ struct AccountRowView: View {
                     )
             }
 
-            // 左侧首字母图标
+            // 左侧图标（安全笔记显示文档锁图标，登录账号显示首字母徽章）
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(accentColor.gradient)
+                    .fill((account.isSecureNote ? Color.orange : accentColor).gradient)
                     .frame(width: 42, height: 42)
 
-                Text(avatarText)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                if account.isSecureNote {
+                    Image(systemName: "lock.doc.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.white)
+                } else {
+                    Text(avatarText)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
             }
 
             // 中间账号信息（点击服务名或账户名直接打开修改/详情弹窗）
@@ -121,7 +128,7 @@ struct AccountRowView: View {
                             .foregroundColor(isInfoHovered ? .accentColor : .primary)
                             .lineLimit(1)
 
-                        if hasCustomParams {
+                        if !account.isSecureNote && hasCustomParams {
                             Text("\(account.algorithm.rawValue)·\(account.digits)位·\(account.period)s")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(.secondary)
@@ -149,9 +156,42 @@ struct AccountRowView: View {
 
             Spacer(minLength: 8)
 
-            // 右侧独立刷新的验证码与倒计时（纯密码账号显示快捷复制密码按钮）
+            // 右侧独立刷新的验证码与倒计时（安全笔记仅显示保密标识不露出正文；纯密码账号显示快捷复制密码）
             HStack(spacing: 12) {
-                if account.hasTOTP {
+                if account.isSecureNote {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("安全笔记")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.12))
+                            .clipShape(Capsule())
+
+                        HStack(spacing: 4) {
+                            if isCopied {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.green)
+                                Text("已复制内容")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.green)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            } else if isHovered && !isDragging && !isInfoHovered {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                Text("点击复制内容")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                        }
+                        .frame(height: 16)
+                    }
+                } else if account.hasTOTP {
                     LiveTOTPCodeView(
                         account: account,
                         isCopied: isCopied,
@@ -189,6 +229,14 @@ struct AccountRowView: View {
 
                 // 操作菜单按钮
                 Menu {
+                    if account.isSecureNote {
+                        Button {
+                            onCopyNote(account.notes)
+                        } label: {
+                            Label("复制内容", systemImage: "doc.on.doc")
+                        }
+                    }
+
                     if account.hasTOTP {
                         Button {
                             onCopy(currentCode())
@@ -208,7 +256,7 @@ struct AccountRowView: View {
                     Button {
                         onEdit()
                     } label: {
-                        Label("修改账号", systemImage: "pencil")
+                        Label(account.isSecureNote ? "查看 / 修改笔记" : "修改账号", systemImage: "pencil")
                     }
 
                     if account.hasTOTP {
@@ -224,7 +272,7 @@ struct AccountRowView: View {
                     Button(role: .destructive) {
                         onDelete()
                     } label: {
-                        Label("删除账号", systemImage: "trash")
+                        Label(account.isSecureNote ? "删除笔记" : "删除账号", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -260,7 +308,9 @@ struct AccountRowView: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             guard !isDragging else { return }
-            if account.hasTOTP {
+            if account.isSecureNote {
+                onCopyNote(account.notes)
+            } else if account.hasTOTP {
                 onCopy(currentCode())
             } else if account.hasPassword {
                 onCopyPassword(account.password)
@@ -270,18 +320,21 @@ struct AccountRowView: View {
             isHovered = hovering
         }
         .contextMenu {
+            if account.isSecureNote {
+                Button("复制内容") { onCopyNote(account.notes) }
+            }
             if account.hasTOTP {
                 Button("复制验证码") { onCopy(currentCode()) }
             }
             if account.hasPassword {
                 Button("复制密码") { onCopyPassword(account.password) }
             }
-            Button("修改账号") { onEdit() }
+            Button(account.isSecureNote ? "查看 / 修改笔记" : "修改账号") { onEdit() }
             if account.hasTOTP {
                 Button("复制 otpauth:// 链接") { onCopyURI() }
             }
             Divider()
-            Button("删除账号", role: .destructive) { onDelete() }
+            Button(account.isSecureNote ? "删除笔记" : "删除账号", role: .destructive) { onDelete() }
         }
     }
 }

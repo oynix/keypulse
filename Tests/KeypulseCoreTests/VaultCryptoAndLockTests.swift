@@ -162,4 +162,50 @@ final class VaultCryptoAndLockTests: XCTestCase {
         XCTAssertTrue(noPasswordResp.ok)
         XCTAssertEqual(noPasswordResp.credentials?.count, 0)
     }
+
+    @MainActor
+    func testSecureNoteEncryptedPersistenceAndBrowserIsolation() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KeypulseSecureNoteTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let vaultURL = tempDir.appendingPathComponent("vault.enc")
+
+        let store = AccountStore(storageURL: vaultURL, encrypted: true)
+        try store.setupMasterPassword("note-pass-123")
+
+        let recoveryNote = TOTPAccount(
+            itemType: .secureNote,
+            issuer: "GitHub Recovery Codes",
+            notes: "CODE-1111-AAAA\nCODE-2222-BBBB"
+        )
+        try store.add(recoveryNote)
+
+        // 磁盘加密文件绝不包含明文恢复码
+        let diskText = try String(contentsOf: vaultURL, encoding: .utf8)
+        XCTAssertFalse(diskText.contains("CODE-1111-AAAA"))
+        XCTAssertFalse(diskText.contains("CODE-2222-BBBB"))
+
+        // 锁定再解锁后完整恢复
+        store.lock()
+        try store.unlock(with: "note-pass-123")
+        XCTAssertEqual(store.accounts.count, 1)
+        XCTAssertTrue(store.accounts[0].isSecureNote)
+        XCTAssertEqual(store.accounts[0].notes, "CODE-1111-AAAA\nCODE-2222-BBBB")
+        XCTAssertEqual(store.accounts[0].displaySubtitle, "")
+
+        // 安全笔记绝不通过 NativeHost 返回给浏览器插件（无论 query 还是 query_credentials）
+        let totpResp = NativeHostService.handle(
+            request: NativeHostRequest(action: "query", host: "github.com", query: "GitHub"),
+            vaultState: .unlocked,
+            accounts: store.accounts
+        )
+        XCTAssertEqual(totpResp.items?.count, 0)
+
+        let credResp = NativeHostService.handle(
+            request: NativeHostRequest(action: "query_credentials", host: "github.com"),
+            vaultState: .unlocked,
+            accounts: store.accounts
+        )
+        XCTAssertEqual(credResp.credentials?.count, 0)
+    }
 }

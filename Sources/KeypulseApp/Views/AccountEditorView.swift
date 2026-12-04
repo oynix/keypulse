@@ -10,8 +10,9 @@ struct AccountEditorView: View {
 
         var title: String {
             switch self {
-            case .add: return "添加验证器账号"
-            case .edit: return "修改验证器账号"
+            case .add: return "添加条目"
+            case .edit(let account):
+                return account.isSecureNote ? "查看 / 修改安全笔记" : "修改验证器账号"
             }
         }
 
@@ -28,12 +29,17 @@ struct AccountEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var itemType: VaultItemType = .login
     @State private var otpauthInput: String = ""
     @State private var issuer: String = ""
     @State private var accountName: String = ""
     @State private var password: String = ""
     @State private var showPassword: Bool = false
     @State private var secret: String = ""
+    @State private var noteTitle: String = ""
+    @State private var notes: String = ""
+    @State private var showNotes: Bool = true
+    @State private var copiedNotes: Bool = false
     @State private var domainsText: String = ""
     @State private var showSecret: Bool = false
     @State private var algorithm: TOTPAlgorithm = .sha1
@@ -50,15 +56,21 @@ struct AccountEditorView: View {
     @AppStorage("Keypulse.pwdGen.includeDigits") private var pwdIncludeDigits: Bool = true
     @AppStorage("Keypulse.pwdGen.includeSymbols") private var pwdIncludeSymbols: Bool = false
 
-    init(mode: Mode, onSave: @escaping (TOTPAccount) -> Void) {
+    init(mode: Mode, defaultItemType: VaultItemType = .login, onSave: @escaping (TOTPAccount) -> Void) {
         self.mode = mode
         self.onSave = onSave
+        _itemType = State(initialValue: defaultItemType)
 
         if case .edit(let account) = mode {
-            _issuer = State(initialValue: account.issuer)
+            _itemType = State(initialValue: account.itemType)
+            _issuer = State(initialValue: account.isSecureNote ? "" : account.issuer)
+            _noteTitle = State(initialValue: account.isSecureNote ? account.issuer : "")
             _accountName = State(initialValue: account.accountName)
             _password = State(initialValue: account.password)
             _secret = State(initialValue: account.secret)
+            _notes = State(initialValue: account.notes)
+            // 编辑已有安全笔记时默认隐藏正文防止肩窥
+            _showNotes = State(initialValue: !account.isSecureNote)
             _domainsText = State(initialValue: account.domains.joined(separator: ", "))
             _algorithm = State(initialValue: account.algorithm)
             _digits = State(initialValue: account.digits)
@@ -81,6 +93,11 @@ struct AccountEditorView: View {
     }
 
     private var canSubmit: Bool {
+        if itemType == .secureNote {
+            let hasTitle = !noteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasNotes = !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasTitle && hasNotes
+        }
         let hasName = !issuer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                       !accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let trimmedSecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,8 +130,21 @@ struct AccountEditorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // 基本信息
-                    VStack(alignment: .leading, spacing: 12) {
+                    if case .add = mode {
+                        Picker("条目类型", selection: $itemType) {
+                            ForEach(VaultItemType.allCases) { type in
+                                Text(type.displayName).tag(type)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+
+                    if itemType == .secureNote {
+                        secureNoteFormSection
+                    } else {
+                        // 基本信息
+                        VStack(alignment: .leading, spacing: 12) {
                         fieldRow(title: "服务名称（Issuer）") {
                             TextField("例如：GitHub、Google、AWS", text: $issuer)
                                 .textFieldStyle(.roundedBorder)
@@ -331,6 +361,7 @@ struct AccountEditorView: View {
                             )
                         }
                     }
+                    } // end else (.login)
 
                     if let validationMessage {
                         Text(validationMessage)
@@ -362,6 +393,82 @@ struct AccountEditorView: View {
             .padding(.vertical, 14)
         }
         .frame(width: 440, height: 520)
+    }
+
+    private var secureNoteFormSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            fieldRow(title: "标题") {
+                TextField("例如：GitHub Recovery Codes、SSH 密钥备忘", text: $noteTitle)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("保密纯文本内容（AES-256-GCM 加密存储）")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+
+                    if !notes.isEmpty {
+                        Button(copiedNotes ? "已复制" : "复制内容") {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(notes, forType: .string)
+                            copiedNotes = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                copiedNotes = false
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    }
+
+                    Button {
+                        showNotes.toggle()
+                    } label: {
+                        Label(showNotes ? "隐藏" : "显示", systemImage: showNotes ? "eye.slash" : "eye")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.link)
+                }
+
+                if showNotes {
+                    TextEditor(text: $notes)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .frame(minHeight: 220)
+                        .padding(6)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "lock.doc.fill")
+                            .font(.system(size: 28))
+                            .foregroundColor(.secondary)
+                        Text("保密内容已隐藏")
+                            .font(.subheadline.weight(.medium))
+                        Text("点击右上角「显示」查看或编辑，或直接点击「复制内容」")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Button("显示保密内容") {
+                            showNotes = true
+                        }
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -406,14 +513,16 @@ struct AccountEditorView: View {
 
         let account = TOTPAccount(
             id: baseID,
-            issuer: issuer,
-            accountName: accountName,
-            password: password,
-            secret: secret,
+            itemType: itemType,
+            issuer: itemType == .secureNote ? noteTitle : issuer,
+            accountName: itemType == .secureNote ? "" : accountName,
+            password: itemType == .secureNote ? "" : password,
+            secret: itemType == .secureNote ? "" : secret,
+            notes: itemType == .secureNote ? notes : "",
             algorithm: algorithm,
             digits: digits,
             period: period,
-            domains: TOTPAccount.parseDomains(from: domainsText),
+            domains: itemType == .secureNote ? [] : TOTPAccount.parseDomains(from: domainsText),
             createdAt: createdAt,
             updatedAt: Date()
         )
