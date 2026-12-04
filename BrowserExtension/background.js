@@ -17,8 +17,7 @@ function sendToNativeHost(payload) {
   });
 }
 
-function resolveHost(message, sender) {
-  if (message.host) return message.host;
+function resolveTopHost(sender) {
   if (sender?.tab?.url) {
     try {
       return new URL(sender.tab.url).hostname;
@@ -27,6 +26,40 @@ function resolveHost(message, sender) {
     }
   }
   return "";
+}
+
+function resolveHost(message, sender) {
+  return message.host || resolveTopHost(sender);
+}
+
+async function queryWithTopHostFallback(action, frameHost, topHost, extraPayload = {}) {
+  const primary = await sendToNativeHost({
+    action,
+    host: frameHost,
+    ...extraPayload
+  });
+
+  // 跨域 iframe 登录页（如 www.alipan.com 内嵌 passport.aliyundrive.com）：若 iframe 域名未命中，回退使用浏览器顶层地址栏域名匹配
+  const shouldFallback =
+    primary &&
+    primary.ok &&
+    topHost &&
+    topHost !== frameHost &&
+    (primary.matchedCount || 0) === 0;
+
+  if (!shouldFallback) {
+    return primary;
+  }
+
+  const fallback = await sendToNativeHost({
+    action,
+    host: topHost,
+    ...extraPayload
+  });
+  if (fallback && fallback.ok && (fallback.matchedCount || 0) > 0) {
+    return fallback;
+  }
+  return primary;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -45,19 +78,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "KEYPULSE_QUERY") {
-    sendToNativeHost({
-      action: "query",
-      host: resolveHost(message, sender),
-      query: message.query || ""
-    }).then(sendResponse);
+    const frameHost = resolveHost(message, sender);
+    const topHost = resolveTopHost(sender);
+    queryWithTopHostFallback("query", frameHost, topHost, { query: message.query || "" }).then(sendResponse);
     return true;
   }
 
   if (message.type === "KEYPULSE_QUERY_CREDENTIALS") {
-    sendToNativeHost({
-      action: "query_credentials",
-      host: resolveHost(message, sender)
-    }).then(sendResponse);
+    const frameHost = resolveHost(message, sender);
+    const topHost = resolveTopHost(sender);
+    queryWithTopHostFallback("query_credentials", frameHost, topHost).then(sendResponse);
     return true;
   }
 

@@ -21,8 +21,8 @@
 
   const USERNAME_KEYWORDS = [
     "username", "user-name", "user_name", "userid", "user-id", "user_id",
-    "login", "signin", "sign-in", "email", "e-mail", "account",
-    "用户名", "账号", "帐号", "邮箱", "登录名"
+    "login", "signin", "sign-in", "email", "e-mail", "account", "mobile", "phone",
+    "用户名", "账号", "帐号", "邮箱", "登录名", "手机号", "手机号码"
   ];
 
   const EXCLUDED_AUTOCOMPLETE = new Set([
@@ -173,10 +173,30 @@
 
   function isLikelyPasswordInput(input) {
     if (!isEditableInput(input)) return false;
+    if (isLikelyOTPInput(input)) return false;
+
     const type = (input.type || "").toLowerCase();
+    if (type === "password") {
+      return true;
+    }
+
+    // 防止部分网站（如政务登录页）在账号框乱写 autocomplete="new-passwords" 导致把账号框误判为密码框
+    const selfHints = collectSelfHintText(input);
+    const hasUsernameHint = USERNAME_KEYWORDS.some((kw) => selfHints.includes(kw));
+    if (hasUsernameHint) {
+      return false;
+    }
+
     const autocomplete = (input.getAttribute("autocomplete") || "").toLowerCase();
-    if (type === "password" || autocomplete.includes("current-password") || autocomplete.includes("new-password")) {
-      return !isLikelyOTPInput(input);
+    const onfocusAttr = (input.getAttribute("onfocus") || "").toLowerCase();
+    if (
+      autocomplete.includes("current-password") ||
+      autocomplete.includes("new-password") ||
+      onfocusAttr.includes("password") ||
+      /\b(password|passwd|pwd)\b/.test(selfHints) ||
+      selfHints.includes("密码")
+    ) {
+      return true;
     }
     return false;
   }
@@ -312,17 +332,20 @@
       if (usernameInput && credential.username) {
         usernameInput.focus();
         setNativeInputValue(usernameInput, credential.username);
+        usernameInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
       }
 
       if (passwordInput && credential.password) {
         passwordInput.focus();
         setNativeInputValue(passwordInput, credential.password);
+        passwordInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
       } else if (!usernameInput && !passwordInput) {
         // 兜底：若目标框未归类成功，按内容填入
         const fallbackVal = isLikelyPasswordInput(targetInput) ? credential.password : credential.username;
         if (fallbackVal) {
           targetInput.focus();
           setNativeInputValue(targetInput, fallbackVal);
+          targetInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
         }
       }
     } finally {
