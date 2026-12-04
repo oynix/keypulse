@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import KeypulseCore
 
 /// 支持 Chromium Native Messaging 的浏览器类型
 enum SupportedBrowser: String, CaseIterable, Identifiable {
@@ -48,9 +49,12 @@ enum SupportedBrowser: String, CaseIterable, Identifiable {
 @MainActor
 final class BrowserHostManager: ObservableObject {
     nonisolated static let hostName = "com.authenticator.keypulse.host"
+    /// 与 BrowserExtension/manifest.json 中固定 RSA 公钥对应的永久扩展 ID
+    nonisolated static let builtInExtensionID = "gamokokbpjgncdglljajggkbnmpmfpel"
 
     @Published private(set) var extensionIDs: [String] = []
     @Published var enabledBrowsers: Set<SupportedBrowser> = []
+    @Published private(set) var isPreparingExtension: Bool = false
     @Published var feedbackMessage: String?
     @Published var feedbackIsError: Bool = false
 
@@ -63,11 +67,22 @@ final class BrowserHostManager: ObservableObject {
     }
 
     private var installedHostBinaryURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return appSupport
-            .appendingPathComponent("Keypulse", isDirectory: true)
+        AccountStore.defaultDataDirectory()
             .appendingPathComponent("KeypulseNativeHost")
+    }
+
+    /// 浏览器插件固定存放目录：~/Library/Application Support/Keypulse/BrowserExtension
+    var installedExtensionDirectoryURL: URL {
+        AccountStore.defaultDataDirectory()
+            .appendingPathComponent("BrowserExtension", isDirectory: true)
+    }
+
+    /// 查找打包在 Keypulse.app/Contents/Resources/BrowserExtension 中的内置插件目录
+    private var bundledExtensionDirectoryURL: URL? {
+        guard let resourceURL = Bundle.main.resourceURL else { return nil }
+        let candidate = resourceURL.appendingPathComponent("BrowserExtension", isDirectory: true)
+        let manifest = candidate.appendingPathComponent("manifest.json")
+        return FileManager.default.fileExists(atPath: manifest.path) ? candidate : nil
     }
 
     /// 查找可用于部署的 KeypulseNativeHost 源文件
@@ -94,6 +109,144 @@ final class BrowserHostManager: ObservableObject {
     init() {
         reload()
         syncBundledHostBinaryIfNeeded()
+        syncBundledExtensionIfInstalled()
+    }
+
+    /// 若用户之前已安装浏览器插件，新版 App 启动时自动同步更新该固定目录中的插件文件
+    private func syncBundledExtensionIfInstalled() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: installedExtensionDirectoryURL.path),
+              let bundled = bundledExtensionDirectoryURL else {
+            return
+        }
+        try? copyExtensionDirectory(from: bundled, to: installedExtensionDirectoryURL)
+    }
+
+    /// 准备浏览器插件（优先内置同步，否则自动从 GitHub Release 下载解压）并在 Finder 中选中打开
+    func prepareAndRevealBrowserExtension() {
+        guard !isPreparingExtension else { return }
+        isPreparingExtension = true
+        feedbackMessage = nil
+        feedbackIsError = false
+
+        let destURL = installedExtensionDirectoryURL
+
+        if let bundled = bundledExtensionDirectoryURL {
+            do {
+                try copyExtensionDirectory(from: bundled, to: destURL)
+                ensureBuiltInExtensionAuthorized()
+                isPreparingExtension = false
+                NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                showFeedback("已准备好插件并自动完成授权，请将 BrowserExtension 拖入浏览器扩展页", isError: false)
+                return
+            } catch {
+                isPreparingExtension = false
+                showFeedback("准备插件目录失败：\(error.localizedDescription)", isError: true)
+                return
+            }
+        }
+
+        // 未内置时（如本地开发态），自动从 GitHub 最新 Release 下载扩展压缩包并解压到固定目录
+        Task {
+            do {
+                let zipURL = try await Self.fetchLatestExtensionZipURL()
+                let (tempZip, response) = try await URLSession.shared.download(from: zipURL)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw UpdateCheckError.httpError(statusCode: http.statusCode)
+                }
+
+                try await Task.detached(priority: .userInitiated) {
+                    try Self.extractExtensionZip(tempZip, to: destURL)
+                }.value
+
+                ensureBuiltInExtensionAuthorized()
+                isPreparingExtension = false
+                NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                showFeedback("已自动下载解压并完成授权，请将 BrowserExtension 拖入浏览器扩展页", isError: false)
+            } catch {
+                isPreparingExtension = false
+                showFeedback("自动下载插件失败：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    /// 确保内置固定扩展 ID 已写入浏览器授权清单（开箱即用，无需手动复制粘贴 ID）
+    private func ensureBuiltInExtensionAuthorized() {
+        if !extensionIDs.contains(Self.builtInExtensionID) {
+            extensionIDs.insert(Self.builtInExtensionID, at: 0)
+        }
+        applyConfiguration(successText: "已自动授权内置扩展 ID（\(Self.builtInExtensionID)）")
+    }
+
+    private func copyExtensionDirectory(from source: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+        try fm.copyItem(at: source, to: destination)
+    }
+
+    private nonisolated static func fetchLatestExtensionZipURL() async throws -> URL {
+        guard let apiURL = URL(string: "https://api.github.com/repos/\(UpdateChecker.defaultRepository)/releases/latest") else {
+            throw UpdateCheckError.invalidResponse
+        }
+        var request = URLRequest(url: apiURL)
+        request.timeoutInterval = 15
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("Keypulse", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw UpdateCheckError.invalidResponse
+        }
+
+        struct ReleaseAssetPayload: Decodable {
+            struct Asset: Decodable {
+                let name: String
+                let browser_download_url: String
+            }
+            let assets: [Asset]
+        }
+
+        let payload = try JSONDecoder().decode(ReleaseAssetPayload.self, from: data)
+        guard let asset = payload.assets.first(where: {
+            let lower = $0.name.lowercased()
+            return lower.contains("extension") && lower.hasSuffix(".zip")
+        }), let url = URL(string: asset.browser_download_url) else {
+            throw UpdateCheckError.noReleaseFound
+        }
+        return url
+    }
+
+    private nonisolated static func extractExtensionZip(_ zipURL: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("KeypulseExt-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", zipURL.path, stagingDir.path]
+        unzip.standardInput = FileHandle.nullDevice
+        unzip.standardOutput = FileHandle.nullDevice
+        unzip.standardError = FileHandle.nullDevice
+        try unzip.run()
+        unzip.waitUntilExit()
+
+        guard unzip.terminationStatus == 0 else {
+            throw NSError(
+                domain: "KeypulseExtension",
+                code: Int(unzip.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: "解压浏览器插件包失败"]
+            )
+        }
+
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+        try fm.moveItem(at: stagingDir, to: destination)
     }
 
     /// 当新版 Keypulse.app 启动且已有扩展授权时，自动把内置的新版 KeypulseNativeHost 同步到 Application Support
@@ -225,11 +378,10 @@ final class BrowserHostManager: ObservableObject {
 
             let fm = FileManager.default
             for browser in SupportedBrowser.allCases {
-                if enabledBrowsers.contains(browser) {
+                let shouldWrite = browser == .chrome || browser == .arc || browser.isInstalledOnMachine
+                if shouldWrite {
                     try fm.createDirectory(at: browser.nativeMessagingDirectory, withIntermediateDirectories: true)
                     try data.write(to: browser.manifestURL, options: .atomic)
-                } else if fm.fileExists(atPath: browser.manifestURL.path) {
-                    try? fm.removeItem(at: browser.manifestURL)
                 }
             }
 

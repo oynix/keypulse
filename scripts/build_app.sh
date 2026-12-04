@@ -76,6 +76,25 @@ esac
 
 echo "📦 正在打包 ${APP_NAME}.app ($ARCH)..."
 
+# 内置 Chromium 浏览器扩展源码到 Resources/BrowserExtension，便于应用内一键释放安装与同步升级
+if [[ -d "$PROJECT_DIR/BrowserExtension" ]]; then
+    echo "🧩 正在内置 BrowserExtension (版本 $APP_VERSION)..."
+    EXT_DEST="$RESOURCES_DIR/BrowserExtension"
+    rm -rf "$EXT_DEST"
+    cp -R "$PROJECT_DIR/BrowserExtension" "$EXT_DEST"
+    find "$EXT_DEST" -name ".DS_Store" -delete
+    python3 -c '
+import json, sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+data["version"] = sys.argv[2]
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+' "$EXT_DEST/manifest.json" "$APP_VERSION"
+fi
+
 # 使用 macOS 自带的 sips 生成多分辨率 PNG，再打包为标准 AppIcon.icns
 echo "🖼️  正在生成 AppIcon.icns..."
 for size in 16 32 128 256 512; do

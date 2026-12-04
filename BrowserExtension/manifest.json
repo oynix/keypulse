@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Keypulse 2FA 自动填充",
   "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxSHU3U6hcw6MisZ4cBQwzyTM8PqofUFAu2XGuaFdO/VyD1Ooc/XeiVObZqxIn3oZM7FmTR27fUUmT8Ugx5wWz7MjcGrDcnuKSZgFWD4dXKrgrJUEOvfGDfGsbyReoS16t5UmXHi82/Ex9yx1YIQzNLdzl5hnxJNloKX8P4bLt6EKL6QfAd+f79sQxUI2Sf24f3+qHj3ECBU8ihrdkR/Mtkbx+g0tLEYc4gImF4u/Dd83lcMACYO+nlxFKApIR7SJhNoXUwoOpA3MnExeheyGXn51pzDnb1VpsYQ9+TdZx3/Z7OgfdGt1Xh1H0bIOvJvX36MbgX5fZWQwXchHBvjxbQIDAQAB",
   "description": "通过 Native Messaging 安全连接本地 Keypulse，点击验证码输入框自动展示并一键填充 TOTP 动态码（密钥永不进入浏览器）。",
   "permissions": [
     "nativeMessaging"

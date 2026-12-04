@@ -261,40 +261,51 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            // 浏览器选择
-            VStack(alignment: .leading, spacing: 6) {
-                Text("启用浏览器")
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(.secondary)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
-                    ForEach(SupportedBrowser.allCases) { browser in
-                        let isArcLockedByChrome = browser == .arc && browserHostManager.enabledBrowsers.contains(.chrome)
-                        let isEnabled = Binding<Bool>(
-                            get: { isArcLockedByChrome || browserHostManager.enabledBrowsers.contains(browser) },
-                            set: { browserHostManager.setBrowser(browser, enabled: $0) }
-                        )
-                        Toggle(isOn: isEnabled) {
-                            HStack(spacing: 5) {
-                                Text(browser.displayName)
-                                    .font(.system(size: 12.5))
-                                if browserHostManager.isBrowserConfiguredOnDisk(browser) {
-                                    Circle()
-                                        .fill(Color.green)
-                                        .frame(width: 6, height: 6)
-                                }
-                            }
-                        }
-                        .toggleStyle(.checkbox)
-                        .disabled(isArcLockedByChrome)
-                        .help(isArcLockedByChrome ? "启用 Google Chrome 时，Arc 会自动复用其授权配置" : "")
+            // 插件一键准备与安装指引
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("安装/更新浏览器插件")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("插件还没发布到商店，所以需要手动安装，简单说，就是将插件目录，拖拽进浏览器")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    Spacer()
+
+                    Button {
+                        browserHostManager.prepareAndRevealBrowserExtension()
+                    } label: {
+                        if browserHostManager.isPreparingExtension {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 72)
+                        } else {
+                            Label("安装插件", systemImage: "folder.badge.plus")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(browserHostManager.isPreparingExtension)
                 }
 
-                Text("注：Arc 会自动复用 Chrome 的授权清单，启用 Chrome 时 Arc 会同步生效且无法单独关闭。")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("安装步骤：")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    Text("1.点击「安装插件」，Keypulse 会自动准备好插件并在访达中显示 BrowserExtension 文件夹。")
+                    Text("2.在浏览器打开扩展管理页面(chrome://extensions/)并开启「开发者模式」。")
+                    Text("3.将 BrowserExtension 拖入扩展页面即可自动连接使用（已自动授权内置扩展 ID）。")
+                }
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(10)
+            .background(Color.accentColor.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             // 已授权的扩展 ID 列表
             VStack(alignment: .leading, spacing: 6) {
