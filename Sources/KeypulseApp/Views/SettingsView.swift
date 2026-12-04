@@ -13,6 +13,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     // 浏览器扩展输入
+    @State private var showAddExtensionInput: Bool = false
     @State private var newExtensionID: String = ""
 
     // 修改主密码状态
@@ -309,7 +310,7 @@ struct SettingsView: View {
 
             // 已授权的扩展 ID 列表
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 10) {
                     Text("已授权的扩展 ID（\(browserHostManager.extensionIDs.count)）")
                         .font(.caption.weight(.medium))
                         .foregroundColor(.secondary)
@@ -321,10 +322,17 @@ struct SettingsView: View {
                         .buttonStyle(.link)
                         .font(.caption)
                     }
+                    Button(showAddExtensionInput ? "收起" : "添加授权") {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showAddExtensionInput.toggle()
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
                 }
 
                 if browserHostManager.extensionIDs.isEmpty {
-                    Text("暂未配置任何扩展 ID。在浏览器加载 BrowserExtension 后，点击扩展图标复制 ID 并粘贴到下方添加。")
+                    Text("暂未配置任何扩展 ID。点击上方「安装插件」可自动授权，或点击右上角「添加授权」手动添加。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(10)
@@ -368,20 +376,22 @@ struct SettingsView: View {
                 }
             }
 
-            // 添加新扩展 ID
-            HStack(spacing: 8) {
-                TextField("粘贴 32 位浏览器扩展 ID...", text: $newExtensionID)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .onSubmit {
+            // 按需展开添加新扩展 ID 输入框
+            if showAddExtensionInput {
+                HStack(spacing: 8) {
+                    TextField("粘贴 32 位浏览器扩展 ID...", text: $newExtensionID)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .onSubmit {
+                            addExtensionID()
+                        }
+
+                    Button("添加") {
                         addExtensionID()
                     }
-
-                Button("添加") {
-                    addExtensionID()
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newExtensionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(newExtensionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             if let message = browserHostManager.feedbackMessage {
@@ -554,6 +564,7 @@ struct SettingsView: View {
         browserHostManager.addExtensionID(value)
         if !browserHostManager.feedbackIsError {
             newExtensionID = ""
+            showAddExtensionInput = false
         }
     }
 }
