@@ -1,6 +1,24 @@
 import SwiftUI
 import AppKit
+import Combine
 import KeypulseCore
+
+/// 全局共享的 1 秒时钟源：所有可见卡片共用一个定时器，避免每个卡片独立开启高频 TimelineView 导致大列表卡顿
+@MainActor
+final class SharedTOTPTicker: ObservableObject {
+    static let shared = SharedTOTPTicker()
+
+    @Published private(set) var currentEpochSecond: Int = Int(Date().timeIntervalSince1970)
+    private var cancellable: AnyCancellable?
+
+    private init() {
+        cancellable = Timer.publish(every: 1.0, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] date in
+                self?.currentEpochSecond = Int(date.timeIntervalSince1970)
+            }
+    }
+}
 
 /// 单个 TOTP 账号展示卡片
 struct AccountRowView: View {
@@ -126,9 +144,7 @@ struct AccountRowView: View {
             .buttonStyle(.plain)
             .help("点击查看或修改账号详情")
             .onHover { hovering in
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    isInfoHovered = hovering
-                }
+                isInfoHovered = hovering
             }
 
             Spacer(minLength: 8)
@@ -251,9 +267,7 @@ struct AccountRowView: View {
             }
         }
         .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) {
-                isHovered = hovering
-            }
+            isHovered = hovering
         }
         .contextMenu {
             if account.hasTOTP {
@@ -272,73 +286,116 @@ struct AccountRowView: View {
     }
 }
 
-/// 独立高频刷新的验证码与倒计时圆环子视图
+/// 共享 1 秒时钟 + 周期级缓存的验证码与倒计时圆环子视图
 private struct LiveTOTPCodeView: View {
     let account: TOTPAccount
     let isCopied: Bool
     let isHovered: Bool
 
+    @ObservedObject private var ticker = SharedTOTPTicker.shared
+    @State private var cachedCounter: Int = -1
+    @State private var cachedFormattedCode: String = "------"
+
+    private var period: Int {
+        max(account.period, 1)
+    }
+
+    private var currentCounter: Int {
+        ticker.currentEpochSecond / period
+    }
+
+    private var remainingSeconds: Int {
+        let elapsed = ticker.currentEpochSecond % period
+        return period - elapsed
+    }
+
+    private var progress: Double {
+        Double(remainingSeconds) / Double(period)
+    }
+
+    private var displayedCode: String {
+        if cachedCounter == currentCounter {
+            return cachedFormattedCode
+        }
+        let date = Date(timeIntervalSince1970: TimeInterval(ticker.currentEpochSecond))
+        let code = (try? TOTPGenerator.generateCode(for: account, at: date)) ?? "------"
+        return TOTPGenerator.formatCode(code)
+    }
+
+    private func refreshCacheIfNeeded() {
+        let counter = currentCounter
+        guard cachedCounter != counter else { return }
+        let date = Date(timeIntervalSince1970: TimeInterval(ticker.currentEpochSecond))
+        let code = (try? TOTPGenerator.generateCode(for: account, at: date)) ?? "------"
+        cachedFormattedCode = TOTPGenerator.formatCode(code)
+        cachedCounter = counter
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.2)) { context in
-            let code = (try? TOTPGenerator.generateCode(for: account, at: context.date)) ?? "------"
-            let formattedCode = TOTPGenerator.formatCode(code)
-            let remainingSeconds = TOTPGenerator.remainingSeconds(period: account.period, at: context.date)
-            let progress = TOTPGenerator.remainingProgress(period: account.period, at: context.date)
-            let isExpiringSoon = remainingSeconds <= 5
+        let rem = remainingSeconds
+        let prog = progress
+        let isExpiringSoon = rem <= 5
 
-            HStack(spacing: 12) {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(formattedCode)
-                        .font(.system(size: 24, weight: .bold, design: .monospaced))
-                        .foregroundColor(isExpiringSoon ? .red : .primary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .contentTransition(.numericText())
+        HStack(spacing: 12) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(displayedCode)
+                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .foregroundColor(isExpiringSoon ? .red : .primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    HStack(spacing: 4) {
-                        if isCopied {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(.green)
-                            Text("已复制")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.green)
-                                .lineLimit(1)
-                                .fixedSize()
-                        } else if isHovered {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                            Text("点击复制")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
+                HStack(spacing: 4) {
+                    if isCopied {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(.green)
+                        Text("已复制")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.green)
+                            .lineLimit(1)
+                            .fixedSize()
+                    } else if isHovered {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                        Text("点击复制")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
-                    .frame(height: 16)
                 }
-
-                // 圆形倒计时进度环
-                ZStack {
-                    Circle()
-                        .stroke(Color.secondary.opacity(0.18), lineWidth: 3)
-
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            isExpiringSoon ? Color.red : Color.accentColor,
-                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.2), value: progress)
-
-                    Text("\(remainingSeconds)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(isExpiringSoon ? .red : .secondary)
-                }
-                .frame(width: 32, height: 32)
+                .frame(height: 16)
             }
+
+            // 圆形倒计时进度环
+            ZStack {
+                Circle()
+                    .stroke(Color.secondary.opacity(0.18), lineWidth: 3)
+
+                Circle()
+                    .trim(from: 0, to: prog)
+                    .stroke(
+                        isExpiringSoon ? Color.red : Color.accentColor,
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+
+                Text("\(rem)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(isExpiringSoon ? .red : .secondary)
+            }
+            .frame(width: 32, height: 32)
+        }
+        .onAppear {
+            refreshCacheIfNeeded()
+        }
+        .onChange(of: currentCounter) { _ in
+            refreshCacheIfNeeded()
+        }
+        .onChange(of: account.secret) { _ in
+            cachedCounter = -1
+            refreshCacheIfNeeded()
         }
     }
 }

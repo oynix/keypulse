@@ -21,10 +21,10 @@ struct ContentView: View {
     @State private var draggingTargetIndex: Int?
     @State private var dragTranslationY: CGFloat = 0
     @State private var isSettlingDrag: Bool = false
-    @State private var measuredRowHeight: CGFloat = 68
     @State private var toastMessage: String?
     @State private var isErrorToast: Bool = false
 
+    private let rowHeight: CGFloat = 70
     private let rowSpacing: CGFloat = 10
 
     private var isSearching: Bool {
@@ -233,7 +233,7 @@ struct ContentView: View {
                     noSearchResultView
                 } else {
                     ScrollView {
-                        VStack(spacing: rowSpacing) {
+                        LazyVStack(spacing: rowSpacing) {
                             ForEach(Array(filteredAccounts.enumerated()), id: \.element.id) { index, account in
                                 let isDragging = draggingAccountID == account.id
                                 let rowOffset = offsetForRow(at: index, isDragging: isDragging)
@@ -271,16 +271,7 @@ struct ContentView: View {
                                         handleDragEnded()
                                     }
                                 )
-                                .background(
-                                    GeometryReader { geo in
-                                        Color.clear
-                                            .onAppear {
-                                                if geo.size.height > 0 {
-                                                    measuredRowHeight = geo.size.height
-                                                }
-                                            }
-                                    }
-                                )
+                                .frame(height: rowHeight)
                                 .offset(y: rowOffset)
                                 .zIndex(isDragging ? 100 : 0)
                             }
@@ -442,7 +433,7 @@ struct ContentView: View {
     // MARK: - 丝滑拖拽排序逻辑（零跳动）
 
     private var stepHeight: CGFloat {
-        max(measuredRowHeight, 44) + rowSpacing
+        rowHeight + rowSpacing
     }
 
     private func offsetForRow(at index: Int, isDragging: Bool) -> CGFloat {
