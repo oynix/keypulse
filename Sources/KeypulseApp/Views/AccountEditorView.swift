@@ -40,7 +40,15 @@ struct AccountEditorView: View {
     @State private var digits: Int = 6
     @State private var period: Int = 30
     @State private var showAdvanced: Bool = false
+    @State private var showOTPAuthImport: Bool = false
+    @State private var showPasswordGeneratorOptions: Bool = false
     @State private var validationMessage: String?
+
+    @AppStorage("Keypulse.pwdGen.length") private var pwdLength: Int = 16
+    @AppStorage("Keypulse.pwdGen.includeLowercase") private var pwdIncludeLowercase: Bool = true
+    @AppStorage("Keypulse.pwdGen.includeUppercase") private var pwdIncludeUppercase: Bool = true
+    @AppStorage("Keypulse.pwdGen.includeDigits") private var pwdIncludeDigits: Bool = true
+    @AppStorage("Keypulse.pwdGen.includeSymbols") private var pwdIncludeSymbols: Bool = false
 
     init(mode: Mode, onSave: @escaping (TOTPAccount) -> Void) {
         self.mode = mode
@@ -105,40 +113,6 @@ struct AccountEditorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // 快速解析 otpauth:// 链接（添加模式优先展示）
-                    if case .add = mode {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Label("快速导入 otpauth:// 链接（可选）", systemImage: "link.badge.plus")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Spacer()
-                                Button("从剪贴板解析") {
-                                    if let clipboard = NSPasteboard.general.string(forType: .string) {
-                                        otpauthInput = clipboard
-                                        parseOTPAuthURI()
-                                    }
-                                }
-                                .font(.caption)
-                                .buttonStyle(.link)
-                            }
-
-                            HStack(spacing: 8) {
-                                TextField("otpauth://totp/GitHub:user@example.com?secret=...", text: $otpauthInput)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 12, design: .monospaced))
-
-                                Button("解析") {
-                                    parseOTPAuthURI()
-                                }
-                                .disabled(otpauthInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                        }
-                        .padding(12)
-                        .background(Color.accentColor.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-
                     // 基本信息
                     VStack(alignment: .leading, spacing: 12) {
                         fieldRow(title: "服务名称（Issuer）") {
@@ -173,14 +147,25 @@ struct AccountEditorView: View {
                                 .help(showPassword ? "隐藏密码" : "显示密码")
 
                                 Button {
-                                    password = Self.generateStrongPassword()
-                                    showPassword = true
+                                    generateAndApplyPassword()
                                 } label: {
                                     Image(systemName: "wand.and.stars")
                                         .foregroundColor(.accentColor)
                                 }
                                 .buttonStyle(.borderless)
-                                .help("随机生成 20 位强密码")
+                                .help("按当前规则随机生成 \(pwdLength) 位密码")
+
+                                Button {
+                                    showPasswordGeneratorOptions.toggle()
+                                } label: {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("自定义密码生成规则（字符集与长度）")
+                                .popover(isPresented: $showPasswordGeneratorOptions, arrowEdge: .bottom) {
+                                    passwordGeneratorOptionsPopover
+                                }
                             }
                         }
 
@@ -259,6 +244,57 @@ struct AccountEditorView: View {
                         .padding(.top, 8)
                     }
                     .font(.subheadline)
+
+                    // 按需展开 otpauth:// 链接导入（添加模式）
+                    if case .add = mode {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    showOTPAuthImport.toggle()
+                                }
+                            } label: {
+                                Label(
+                                    showOTPAuthImport ? "收起 otpauth:// 导入" : "通过 otpauth:// 链接导入",
+                                    systemImage: "link.badge.plus"
+                                )
+                                .font(.caption)
+                            }
+                            .buttonStyle(.link)
+
+                            if showOTPAuthImport {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("粘贴 otpauth:// 链接自动填充字段")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                        Spacer()
+                                        Button("从剪贴板解析") {
+                                            if let clipboard = NSPasteboard.general.string(forType: .string) {
+                                                otpauthInput = clipboard
+                                                parseOTPAuthURI()
+                                            }
+                                        }
+                                        .font(.caption)
+                                        .buttonStyle(.link)
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        TextField("otpauth://totp/GitHub:user@example.com?secret=...", text: $otpauthInput)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.system(size: 12, design: .monospaced))
+
+                                        Button("解析") {
+                                            parseOTPAuthURI()
+                                        }
+                                        .disabled(otpauthInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    }
+                                }
+                                .padding(12)
+                                .background(Color.accentColor.opacity(0.06))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                        }
+                    }
 
                     // 实时验证码预览
                     if Base32.isValid(secret) {
@@ -385,15 +421,129 @@ struct AccountEditorView: View {
         dismiss()
     }
 
-    private static func generateStrongPassword(length: Int = 20) -> String {
-        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-+=")
-        var result = ""
-        result.reserveCapacity(length)
-        for _ in 0..<length {
-            if let ch = chars.randomElement() {
-                result.append(ch)
+    private var enabledCharacterCategoryCount: Int {
+        [pwdIncludeLowercase, pwdIncludeUppercase, pwdIncludeDigits, pwdIncludeSymbols].filter { $0 }.count
+    }
+
+    private var passwordGeneratorOptionsPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("密码生成规则")
+                .font(.subheadline.weight(.semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("密码长度")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text("\(pwdLength) 位")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                }
+
+                HStack(spacing: 8) {
+                    Slider(
+                        value: Binding(
+                            get: { Double(pwdLength) },
+                            set: { pwdLength = Int($0.rounded()) }
+                        ),
+                        in: 8...64,
+                        step: 1
+                    )
+                    Stepper("", value: $pwdLength, in: 8...64)
+                        .labelsHidden()
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("允许包含的字符")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                Toggle("小写字母（a-z）", isOn: $pwdIncludeLowercase)
+                    .toggleStyle(.checkbox)
+                    .disabled(pwdIncludeLowercase && enabledCharacterCategoryCount <= 1)
+
+                Toggle("大写字母（A-Z）", isOn: $pwdIncludeUppercase)
+                    .toggleStyle(.checkbox)
+                    .disabled(pwdIncludeUppercase && enabledCharacterCategoryCount <= 1)
+
+                Toggle("数字（0-9）", isOn: $pwdIncludeDigits)
+                    .toggleStyle(.checkbox)
+                    .disabled(pwdIncludeDigits && enabledCharacterCategoryCount <= 1)
+
+                Toggle("特殊符号（!@#$%^&*_-+=）", isOn: $pwdIncludeSymbols)
+                    .toggleStyle(.checkbox)
+                    .disabled(pwdIncludeSymbols && enabledCharacterCategoryCount <= 1)
+            }
+            .font(.system(size: 12))
+
+            Button {
+                generateAndApplyPassword()
+                showPasswordGeneratorOptions = false
+            } label: {
+                Text("立即生成密码")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(width: 250)
+    }
+
+    private func generateAndApplyPassword() {
+        password = Self.generateStrongPassword(
+            length: pwdLength,
+            includeLowercase: pwdIncludeLowercase,
+            includeUppercase: pwdIncludeUppercase,
+            includeDigits: pwdIncludeDigits,
+            includeSymbols: pwdIncludeSymbols
+        )
+        showPassword = true
+    }
+
+    private static func generateStrongPassword(
+        length: Int = 16,
+        includeLowercase: Bool = true,
+        includeUppercase: Bool = true,
+        includeDigits: Bool = true,
+        includeSymbols: Bool = false
+    ) -> String {
+        let lower = Array("abcdefghijklmnopqrstuvwxyz")
+        let upper = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let digits = Array("0123456789")
+        let symbols = Array("!@#$%^&*_-+=")
+
+        var pools: [[Character]] = []
+        if includeLowercase { pools.append(lower) }
+        if includeUppercase { pools.append(upper) }
+        if includeDigits { pools.append(digits) }
+        if includeSymbols { pools.append(symbols) }
+        if pools.isEmpty {
+            pools = [lower, upper, digits]
+        }
+
+        let targetLength = max(4, min(length, 128))
+        var rng = SystemRandomNumberGenerator()
+        var chars: [Character] = []
+        chars.reserveCapacity(targetLength)
+
+        // 先从每个已勾选字符集中至少抽取 1 个字符，保证覆盖所有勾选类型
+        for pool in pools where chars.count < targetLength {
+            if let ch = pool.randomElement(using: &rng) {
+                chars.append(ch)
             }
         }
-        return result
+
+        let combined = pools.flatMap { $0 }
+        while chars.count < targetLength {
+            if let ch = combined.randomElement(using: &rng) {
+                chars.append(ch)
+            }
+        }
+
+        return String(chars.shuffled(using: &rng))
     }
 }

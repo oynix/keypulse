@@ -18,6 +18,7 @@ struct AccountRowView: View {
 
     @State private var isHovered = false
     @State private var isHandleHovered = false
+    @State private var isInfoHovered = false
 
     private var accentColor: Color {
         let palette: [Color] = [
@@ -90,29 +91,43 @@ struct AccountRowView: View {
                     .foregroundColor(.white)
             }
 
-            // 中间账号信息
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(account.displayTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
+            // 中间账号信息（点击服务名或账户名直接打开修改/详情弹窗）
+            Button {
+                guard !isDragging else { return }
+                onEdit()
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(account.displayTitle)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(isInfoHovered ? .accentColor : .primary)
+                            .lineLimit(1)
 
-                    if hasCustomParams {
-                        Text("\(account.algorithm.rawValue)·\(account.digits)位·\(account.period)s")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Color.secondary.opacity(0.12))
-                            .clipShape(Capsule())
+                        if hasCustomParams {
+                            Text("\(account.algorithm.rawValue)·\(account.digits)位·\(account.period)s")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Color.secondary.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    if !account.displaySubtitle.isEmpty {
+                        Text(account.displaySubtitle)
+                            .font(.system(size: 12))
+                            .foregroundColor(isInfoHovered ? .accentColor.opacity(0.85) : .secondary)
+                            .lineLimit(1)
                     }
                 }
-
-                if !account.displaySubtitle.isEmpty {
-                    Text(account.displaySubtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("点击查看或修改账号详情")
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    isInfoHovered = hovering
                 }
             }
 
@@ -124,7 +139,7 @@ struct AccountRowView: View {
                     LiveTOTPCodeView(
                         account: account,
                         isCopied: isCopied,
-                        isHovered: isHovered && !isDragging
+                        isHovered: isHovered && !isDragging && !isInfoHovered
                     )
                 } else if account.hasPassword {
                     VStack(alignment: .trailing, spacing: 2) {
@@ -141,7 +156,7 @@ struct AccountRowView: View {
                                     .foregroundColor(.green)
                                     .lineLimit(1)
                                     .fixedSize()
-                            } else if isHovered && !isDragging {
+                            } else if isHovered && !isDragging && !isInfoHovered {
                                 Image(systemName: "key.fill")
                                     .font(.system(size: 10))
                                     .foregroundColor(.secondary)
