@@ -24,16 +24,8 @@ struct ContentView: View {
     @State private var editingAccount: TOTPAccount?
     @State private var deletingAccount: TOTPAccount?
     @State private var copiedAccountID: UUID?
-    @State private var draggingAccountID: UUID?
-    @State private var draggingOriginIndex: Int?
-    @State private var draggingTargetIndex: Int?
-    @State private var dragTranslationY: CGFloat = 0
-    @State private var isSettlingDrag: Bool = false
     @State private var toastMessage: String?
     @State private var isErrorToast: Bool = false
-
-    private let rowHeight: CGFloat = 70
-    private let rowSpacing: CGFloat = 10
 
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -266,58 +258,48 @@ struct ContentView: View {
                 } else if filteredAccounts.isEmpty {
                     noSearchResultView
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: rowSpacing) {
-                            ForEach(Array(filteredAccounts.enumerated()), id: \.element.id) { index, account in
-                                let isDragging = draggingAccountID == account.id
-                                let rowOffset = offsetForRow(at: index, isDragging: isDragging)
-
-                                AccountRowView(
-                                    account: account,
-                                    isCopied: copiedAccountID == account.id,
-                                    canReorder: !isSearching && categoryAccounts.count > 1,
-                                    isDragging: isDragging,
-                                    onCopy: { code in
-                                        copyToClipboard(code)
-                                        markCopied(account.id)
-                                        showToast("已复制 \(account.displayTitle) 的验证码")
-                                    },
-                                    onCopyPassword: { pwd in
-                                        copyToClipboard(pwd)
-                                        markCopied(account.id)
-                                        showToast("已复制 \(account.displayTitle) 的密码")
-                                    },
-                                    onCopyNote: { content in
-                                        copyToClipboard(content)
-                                        markCopied(account.id)
-                                        showToast("已复制 \(account.displayTitle) 的保密内容")
-                                    },
-                                    onEdit: {
-                                        editingAccount = account
-                                    },
-                                    onCopyURI: {
-                                        let uri = OTPAuthURIParser.makeURI(for: account)
-                                        copyToClipboard(uri)
-                                        showToast("已复制 otpauth:// 链接")
-                                    },
-                                    onDelete: {
-                                        deletingAccount = account
-                                    },
-                                    onDragChanged: { value in
-                                        handleDragChanged(for: account.id, value: value)
-                                    },
-                                    onDragEnded: {
-                                        handleDragEnded()
-                                    }
-                                )
-                                .frame(height: rowHeight)
-                                .offset(y: rowOffset)
-                                .zIndex(isDragging ? 100 : 0)
-                            }
+                    let canReorder = !isSearching && categoryAccounts.count > 1
+                    List {
+                        ForEach(filteredAccounts) { account in
+                            AccountRowView(
+                                account: account,
+                                isCopied: copiedAccountID == account.id,
+                                onCopy: { code in
+                                    copyToClipboard(code)
+                                    markCopied(account.id)
+                                    showToast("已复制 \(account.displayTitle) 的验证码")
+                                },
+                                onCopyPassword: { pwd in
+                                    copyToClipboard(pwd)
+                                    markCopied(account.id)
+                                    showToast("已复制 \(account.displayTitle) 的密码")
+                                },
+                                onCopyNote: { content in
+                                    copyToClipboard(content)
+                                    markCopied(account.id)
+                                    showToast("已复制 \(account.displayTitle) 的保密内容")
+                                },
+                                onEdit: {
+                                    editingAccount = account
+                                },
+                                onCopyURI: {
+                                    let uri = OTPAuthURIParser.makeURI(for: account)
+                                    copyToClipboard(uri)
+                                    showToast("已复制 otpauth:// 链接")
+                                },
+                                onDelete: {
+                                    deletingAccount = account
+                                }
+                            )
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         }
-                        .padding(16)
-                        .coordinateSpace(name: "accountList")
+                        .onMove(perform: canReorder ? handleNativeMove : nil)
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .padding(.vertical, 8)
                 }
 
                 // 底部 Toast 提示
@@ -473,96 +455,17 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 丝滑拖拽排序逻辑（零跳动）
+    // MARK: - 原生 List 拖拽排序
 
-    private var stepHeight: CGFloat {
-        rowHeight + rowSpacing
-    }
-
-    private func offsetForRow(at index: Int, isDragging: Bool) -> CGFloat {
-        if isDragging {
-            return dragTranslationY
-        }
-        guard let origin = draggingOriginIndex,
-              let target = draggingTargetIndex else {
-            return 0
-        }
-        // 向下拖拽时，origin 与 target 之间的卡片向上平滑让位
-        if target > origin && index > origin && index <= target {
-            return -stepHeight
-        }
-        // 向上拖拽时，target 与 origin 之间的卡片向下平滑让位
-        if target < origin && index >= target && index < origin {
-            return stepHeight
-        }
-        return 0
-    }
-
-    private func handleDragChanged(for accountID: UUID, value: DragGesture.Value) {
-        guard !isSearching, !isSettlingDrag else { return }
+    private func handleNativeMove(from source: IndexSet, to destination: Int) {
         let items = categoryAccounts
-
-        if draggingAccountID != accountID {
-            guard let originIndex = items.firstIndex(where: { $0.id == accountID }) else {
-                return
-            }
-            draggingAccountID = accountID
-            draggingOriginIndex = originIndex
-            draggingTargetIndex = originIndex
-        }
-
-        // 被拖拽卡片直接跟手，无动画延迟、无布局突变，彻底杜绝上下跳动
-        dragTranslationY = value.translation.height
-
-        guard let origin = draggingOriginIndex, !items.isEmpty else { return }
-        let deltaSlots = Int((dragTranslationY / stepHeight).rounded())
-        let clampedTarget = max(0, min(items.count - 1, origin + deltaSlots))
-
-        if clampedTarget != draggingTargetIndex {
-            withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.86)) {
-                draggingTargetIndex = clampedTarget
-            }
-        }
-    }
-
-    private func handleDragEnded() {
-        let items = categoryAccounts
-        guard let origin = draggingOriginIndex,
-              let target = draggingTargetIndex,
-              items.indices.contains(origin),
-              items.indices.contains(target) else {
-            resetDragStateWithoutAnimation()
+        guard let sourceIndex = source.first, items.indices.contains(sourceIndex) else {
             return
         }
-
-        let movedID = items[origin].id
-        let targetID = items[target].id
-        isSettlingDrag = true
-        let finalOffset = CGFloat(target - origin) * stepHeight
-
-        // 先让被拖拽卡片平滑吸合到目标空位
-        withAnimation(.interactiveSpring(response: 0.18, dampingFraction: 0.9)) {
-            dragTranslationY = finalOffset
+        let targetIndex = destination > sourceIndex ? destination - 1 : destination
+        guard items.indices.contains(targetIndex), sourceIndex != targetIndex else {
+            return
         }
-
-        // 吸合完成后在无动画事务中按条目 ID 提交顺序并归零偏移，实现零闪烁落位
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                if origin != target {
-                    store.move(accountID: movedID, toTargetID: targetID)
-                }
-                resetDragStateWithoutAnimation()
-            }
-        }
-    }
-
-    private func resetDragStateWithoutAnimation() {
-        draggingAccountID = nil
-        draggingOriginIndex = nil
-        draggingTargetIndex = nil
-        dragTranslationY = 0
-        isSettlingDrag = false
+        store.move(accountID: items[sourceIndex].id, toTargetID: items[targetIndex].id)
     }
 }
