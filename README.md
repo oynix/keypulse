@@ -17,6 +17,8 @@
 
 - **本地 AES-256-GCM 加密保险库**：采用 `PBKDF2-HMAC-SHA256`（200,000 次迭代）+ `AES-256-GCM` 加密保存至 `~/Library/Application Support/Keypulse/vault.enc`（权限 `0600`）。支持主密码与 **Touch ID** 解锁、一键锁定（`⌘L`）清空内存，以及在设置中通过旧密码或 Touch ID 修改主密码；旧版明文 `accounts.json` 在首次设置主密码后会自动加密迁移。
 - **密码 + 2FA 一体化管理**：支持「仅 2FA」「仅用户名与密码」「用户名 + 密码 + 2FA」三种形态。完整实现 RFC 6238 / RFC 4226（`SHA-1`、`SHA-256`、`SHA-512`，6~8 位及自定义周期），内置可自定义字符集（`a-z`、`A-Z`、`0-9`、特殊符号）与长度（8~64 位）的强密码生成器，并支持按需展开 `otpauth://` 链接解析。
+- **加密安全笔记（Secure Note）**：主窗口提供独立的「安全笔记」标签页，适合存放 Recovery Codes、密钥片段等敏感多行纯文本。列表卡片不露出正文、查看时默认隐藏防肩窥，与浏览器插件及菜单栏严格隔离，仅限在 App 内查看与复制。
+- **S3 兼容云端加密备份**：零第三方依赖实现标准 AWS SigV4 签名，兼容 **AWS S3、Cloudflare R2、Backblaze B2、MinIO、阿里云 OSS** 等平台。`Secret Access Key` 安全存于 macOS 钥匙串，仅上传 AES-256-GCM 密文且每次自动上传 **2 份**（最新覆盖版 + `history/` 时间戳快照）；支持修改自动备份、打开设置实时查询云端最新备份时间与多设备新版本提醒，以及先验密码再覆盖的安全恢复。
 - **浏览器自动填充（Chrome / Arc / Edge / Brave）**：内置 Chromium Manifest V3 扩展与原生 `KeypulseNativeHost`，通过本机 Unix Domain Socket（权限 `0600`）仅在主应用解锁状态下提供服务，**主密码与 2FA 密钥永不进入浏览器**：
   - 登录凭据严格按自定义「匹配域名」匹配，且仅返回同时配置了用户名和密码的条目（密码框支持自动读取已填账号做二次过滤，兼容跨域 `iframe` 登录页）。
   - 2FA 验证码支持按域名过滤与 Closed Shadow DOM 隔离浮层，兼容单框及 6 格拆分验证码输入框。
@@ -74,15 +76,16 @@ open dist/Keypulse.app
 
 ## 导入 / 导出 JSON 格式
 
-支持标准导出结构（带外层元数据）或纯账号数组格式，`password` 与 `domains` 字段均向后兼容旧版备份：
+支持标准导出结构（带外层元数据）或纯账号数组格式，`itemType`、`password`、`notes` 与 `domains` 字段均向后兼容旧版备份：
 
 ```json
 {
   "version": 1,
-  "exportedAt": "2026-12-04T02:00:00Z",
+  "exportedAt": "2026-12-07T02:00:00Z",
   "accounts": [
     {
       "id": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+      "itemType": "login",
       "issuer": "GitHub",
       "accountName": "alice@example.com",
       "password": "ExampleStrongPassword123",
@@ -92,7 +95,7 @@ open dist/Keypulse.app
       "period": 30,
       "domains": ["github.com"],
       "createdAt": "2026-12-01T01:55:00Z",
-      "updatedAt": "2026-12-04T01:55:00Z"
+      "updatedAt": "2026-12-07T01:55:00Z"
     }
   ]
 }
@@ -113,11 +116,11 @@ Keypulse/
 │   ├── popup.js
 │   └── icons/
 ├── Sources/
-│   ├── KeypulseCore/              # TOTP 算法、Base32、AES-GCM 加密库、IPC、拼音搜索、更新检查
-│   ├── KeypulseApp/               # SwiftUI 主窗口、锁定页、编辑器、设置弹窗、菜单栏视图
+│   ├── KeypulseCore/              # TOTP 算法、AES-GCM 加密库、S3 备份、IPC、拼音搜索、更新检查
+│   ├── KeypulseApp/               # SwiftUI 主窗口、锁定页、安全笔记、设置弹窗、菜单栏视图
 │   └── KeypulseNativeHost/        # Chromium Native Messaging 轻量转发二进制
 ├── Tests/
-│   └── KeypulseCoreTests/         # RFC 6238 向量、加密库、域名匹配与更新检查测试
+│   └── KeypulseCoreTests/         # RFC 6238 向量、加密库、安全笔记、S3 SigV4 与域名匹配测试
 ├── scripts/
 │   ├── build_app.sh               # 编译打包 .app（内置 NativeHost 与浏览器扩展）
 │   ├── install_browser_host.sh    # 命令行手动注册 Native Messaging Host 脚本
