@@ -38,6 +38,9 @@ public final class AccountStore: ObservableObject {
     @Published public private(set) var vaultState: VaultState = .needsSetup
     @Published public var lastErrorMessage: String?
 
+    /// 每次加密库成功写入磁盘后回调最新密文数据（用于自动云端备份）
+    public var onEncryptedVaultSaved: ((Data) -> Void)?
+
     private let storageURL: URL
     private let legacyPlaintextURL: URL?
     private let encryptedMode: Bool
@@ -450,5 +453,54 @@ public final class AccountStore: ObservableObject {
         try dataToWrite.write(to: storageURL, options: .atomic)
         // 限制文件权限为仅当前用户可读写 (0600)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
+        if encryptedMode {
+            onEncryptedVaultSaved?(dataToWrite)
+        }
+    }
+
+    // MARK: - 加密备份读取与安全恢复
+
+    /// 读取当前磁盘上的加密保险库密文（仅加密模式可用）
+    public func readEncryptedVaultData() throws -> Data {
+        guard encryptedMode, vaultState == .unlocked else {
+            throw AccountStoreError.vaultLocked
+        }
+        if !FileManager.default.fileExists(atPath: storageURL.path) {
+            try saveToDisk()
+        }
+        return try Data(contentsOf: storageURL)
+    }
+
+    /// 先校验并解密云端加密备份，验证无损后再覆盖本地加密库并刷新内存数据
+    @discardableResult
+    public func restoreEncryptedVault(from encryptedData: Data, password: String? = nil) throws -> Int {
+        guard encryptedMode else {
+            throw AccountStoreError.vaultLocked
+        }
+        guard let decryptPassword = password ?? activeMasterPassword, !decryptPassword.isEmpty else {
+            throw VaultCryptoError.emptyPassword
+        }
+
+        // 先试解密并解析，确保云端备份完整且密码正确，再落盘覆盖本地文件
+        let plaintext = try VaultCrypto.decrypt(encryptedData: encryptedData, password: decryptPassword)
+        let restoredAccounts: [TOTPAccount]
+        if let payload = try? decoder.decode(TOTPExportPayload.self, from: plaintext) {
+            restoredAccounts = payload.accounts
+        } else {
+            restoredAccounts = try decoder.decode([TOTPAccount].self, from: plaintext)
+        }
+
+        let directory = storageURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try encryptedData.write(to: storageURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
+
+        self.accounts = restoredAccounts
+        self.activeMasterPassword = decryptPassword
+        self.vaultState = .unlocked
+        self.lastErrorMessage = nil
+        return restoredAccounts.count
     }
 }
