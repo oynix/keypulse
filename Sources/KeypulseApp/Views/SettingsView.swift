@@ -7,6 +7,7 @@ struct SettingsView: View {
     @ObservedObject var biometricManager: BiometricAuthManager
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var browserHostManager: BrowserHostManager
+    @ObservedObject var cloudBackupManager: CloudBackupManager
     let onImportJSON: () -> Void
     let onExportJSON: () -> Void
 
@@ -15,6 +16,12 @@ struct SettingsView: View {
     // 浏览器扩展输入
     @State private var showAddExtensionInput: Bool = false
     @State private var newExtensionID: String = ""
+
+    // S3 云端备份表单状态
+    @State private var showS3ConfigForm: Bool = false
+    @State private var s3Draft = S3BackupConfig()
+    @State private var showRestoreConfirmation: Bool = false
+    @State private var restoreMasterPassword: String = ""
 
     // 修改主密码状态
     @State private var showChangePasswordForm: Bool = false
@@ -53,6 +60,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     securitySection
+                    cloudBackupSection
                     backupSection
                     browserExtensionSection
                     updateSection
@@ -60,10 +68,24 @@ struct SettingsView: View {
                 .padding(20)
             }
         }
-        .frame(width: 490, height: 580)
+        .frame(width: 490, height: 600)
         .onAppear {
             browserHostManager.reload()
             updateManager.checkFeedbackMessage = nil
+            s3Draft = cloudBackupManager.config
+            cloudBackupManager.refreshRemoteStatus()
+        }
+        .confirmationDialog(
+            "确定要从 S3 云端恢复加密保险库吗？",
+            isPresented: $showRestoreConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("确认恢复并覆盖本地", role: .destructive) {
+                cloudBackupManager.restoreFromCloud(store: store, biometricManager: biometricManager)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("Keypulse 会先验证云端密文完整性与主密码，验证通过后将替换本地数据。")
         }
     }
 
@@ -182,6 +204,202 @@ struct SettingsView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    // MARK: - 云端加密备份（S3 兼容）
+
+    private var cloudBackupSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("云端加密备份（S3 兼容）", systemImage: "icloud.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if cloudBackupManager.isConfigured {
+                    if cloudBackupManager.isRefreshingRemoteStatus {
+                        Text("检查云端中...")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else if let latest = cloudBackupManager.formattedLatestBackupTime {
+                        Text("云端最新：\(latest)")
+                            .font(.caption2)
+                            .foregroundColor(cloudBackupManager.hasNewerRemoteBackup ? .blue : .secondary)
+                            .monospacedDigit()
+                    } else if cloudBackupManager.remoteMetadata?.exists == false {
+                        Text("云端尚无备份")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("已配置")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Button(showS3ConfigForm ? "收起配置" : (cloudBackupManager.isConfigured ? "修改配置" : "配置 S3")) {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        if !showS3ConfigForm {
+                            s3Draft = cloudBackupManager.config
+                        }
+                        showS3ConfigForm.toggle()
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+
+            if cloudBackupManager.hasNewerRemoteBackup {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .foregroundColor(.blue)
+                    Text("检测到云端有其他设备上传的新备份\(cloudBackupManager.formattedLatestBackupTime.map { "（\($0)）" } ?? "")，建议先点击「从云端恢复」避免覆盖。")
+                        .font(.caption)
+                        .foregroundColor(.blue)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.blue.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack(spacing: 10) {
+                Text("仅上传本地 AES-256-GCM 密文，兼容 AWS S3、Cloudflare R2、Backblaze B2、MinIO、阿里云 OSS 等。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    cloudBackupManager.backupNow(store: store)
+                } label: {
+                    if cloudBackupManager.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 52)
+                    } else {
+                        Text("立即备份")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!cloudBackupManager.isConfigured || cloudBackupManager.isBusy)
+
+                Button("从云端恢复") {
+                    showRestoreConfirmation = true
+                }
+                .controlSize(.small)
+                .disabled(!cloudBackupManager.isConfigured || cloudBackupManager.isBusy)
+            }
+
+            if cloudBackupManager.showRestorePasswordPrompt {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("云端备份使用了不同的主密码，请输入该备份对应的主密码：")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+
+                    HStack(spacing: 8) {
+                        SecureField("输入云端备份的主密码...", text: $restoreMasterPassword)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .onSubmit { submitRestorePassword() }
+
+                        Button("验证并恢复") {
+                            submitRestorePassword()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(restoreMasterPassword.isEmpty)
+
+                        Button("取消") {
+                            cloudBackupManager.showRestorePasswordPrompt = false
+                            cloudBackupManager.pendingRestoreEncryptedData = nil
+                            restoreMasterPassword = ""
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if showS3ConfigForm {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Endpoint（如 https://s3.us-west-004.backblazeb2.com 或 R2/MinIO 地址）", text: $s3Draft.endpoint)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    HStack(spacing: 8) {
+                        TextField("Region（如 auto / us-east-1）", text: $s3Draft.region)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+
+                        TextField("Bucket 名称", text: $s3Draft.bucket)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+
+                    TextField("对象路径（默认 keypulse/vault.enc）", text: $s3Draft.objectKey)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    TextField("Access Key ID", text: $s3Draft.accessKeyID)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    SecureField("Secret Access Key（安全保存在 macOS 钥匙串）", text: $s3Draft.secretAccessKey)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    HStack(spacing: 16) {
+                        Toggle("每次修改自动备份", isOn: $s3Draft.autoBackup)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+
+                        Toggle("Path-Style 路径（R2/MinIO/B2 推荐）", isOn: $s3Draft.usePathStyle)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                    }
+
+                    HStack {
+                        Spacer()
+                        Button("保存并测试连接") {
+                            cloudBackupManager.saveAndTestConnection(s3Draft)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(cloudBackupManager.isBusy)
+                    }
+                }
+                .padding(.top, 4)
+            }
+
+            if let message = cloudBackupManager.feedbackMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: cloudBackupManager.feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundColor(cloudBackupManager.feedbackIsError ? .orange : .green)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(cloudBackupManager.feedbackIsError ? .orange : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func submitRestorePassword() {
+        let pwd = restoreMasterPassword
+        cloudBackupManager.confirmRestoreWithPassword(pwd, store: store, biometricManager: biometricManager)
+        if !cloudBackupManager.feedbackIsError {
+            restoreMasterPassword = ""
+        }
     }
 
     // MARK: - 数据导入与导出区

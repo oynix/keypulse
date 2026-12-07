@@ -15,6 +15,7 @@ struct ContentView: View {
     @ObservedObject var biometricManager: BiometricAuthManager
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var browserHostManager: BrowserHostManager
+    @ObservedObject var cloudBackupManager: CloudBackupManager
 
     @State private var searchText: String = ""
     @State private var selectedCategory: ItemCategoryFilter = .login
@@ -152,6 +153,7 @@ struct ContentView: View {
                 biometricManager: biometricManager,
                 updateManager: updateManager,
                 browserHostManager: browserHostManager,
+                cloudBackupManager: cloudBackupManager,
                 onImportJSON: { importJSON() },
                 onExportJSON: { exportJSON() }
             )

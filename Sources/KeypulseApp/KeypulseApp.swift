@@ -110,6 +110,7 @@ struct KeypulseApp: App {
     @StateObject private var biometricManager = BiometricAuthManager()
     @StateObject private var updateManager = UpdateManager()
     @StateObject private var browserHostManager = BrowserHostManager()
+    @StateObject private var cloudBackupManager = CloudBackupManager()
     @StateObject private var ipcCoordinator = VaultIPCCoordinator()
     @Environment(\.openWindow) private var openWindow
 
@@ -124,13 +125,17 @@ struct KeypulseApp: App {
                 store: store,
                 biometricManager: biometricManager,
                 updateManager: updateManager,
-                browserHostManager: browserHostManager
+                browserHostManager: browserHostManager,
+                cloudBackupManager: cloudBackupManager
             )
             .frame(minWidth: 520, minHeight: 520)
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 startIPCServer()
+                store.onEncryptedVaultSaved = { [weak cloudBackupManager] encryptedData in
+                    cloudBackupManager?.scheduleAutoBackupIfNeeded(encryptedData: encryptedData)
+                }
             }
         }
         .defaultSize(width: 580, height: 660)
