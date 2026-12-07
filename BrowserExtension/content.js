@@ -363,10 +363,11 @@
     hostContainer.style.left = "0";
     hostContainer.style.display = "none";
 
-    // 使用 closed Shadow DOM 隔离宿主网页脚本读取
+    // 使用 closed Shadow DOM 隔离宿主网页脚本读取；全部使用 DOM API 构建，兼容 Trusted Types CSP（如 accounts.google.com）
     shadowRoot = hostContainer.attachShadow({ mode: "closed" });
-    shadowRoot.innerHTML = `
-      <style>
+
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `
         :host {
           all: initial;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
@@ -530,6 +531,10 @@
           opacity: 0.82;
           line-height: 1.5;
         }
+        .kp-empty-sub {
+          opacity: 0.72;
+          margin-top: 4px;
+        }
         .kp-action-btn {
           margin-top: 10px;
           border: none;
@@ -544,29 +549,55 @@
         .kp-action-btn:hover {
           background: #0066d6;
         }
-      </style>
-      <div class="kp-panel">
-        <div class="kp-header">
-          <div class="kp-brand">
-            <span class="kp-dot"></span>
-            <span class="kp-brand-title">Keypulse</span>
-          </div>
-          <button class="kp-close" type="button" title="关闭">×</button>
-        </div>
-        <div class="kp-search-wrap">
-          <input class="kp-search" type="text" placeholder="搜索服务、账号或拼音..." />
-        </div>
-        <div class="kp-list"></div>
-      </div>
     `;
 
-    const closeBtn = shadowRoot.querySelector(".kp-close");
+    const panelEl = document.createElement("div");
+    panelEl.className = "kp-panel";
+
+    const headerEl = document.createElement("div");
+    headerEl.className = "kp-header";
+
+    const brandEl = document.createElement("div");
+    brandEl.className = "kp-brand";
+
+    const dotEl = document.createElement("span");
+    dotEl.className = "kp-dot";
+
+    const brandTitleEl = document.createElement("span");
+    brandTitleEl.className = "kp-brand-title";
+    brandTitleEl.textContent = "Keypulse";
+
+    brandEl.append(dotEl, brandTitleEl);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "kp-close";
+    closeBtn.type = "button";
+    closeBtn.title = "关闭";
+    closeBtn.textContent = "×";
+
+    headerEl.append(brandEl, closeBtn);
+
+    const searchWrapEl = document.createElement("div");
+    searchWrapEl.className = "kp-search-wrap";
+
+    const searchInput = document.createElement("input");
+    searchInput.className = "kp-search";
+    searchInput.type = "text";
+    searchInput.placeholder = "搜索服务、账号或拼音...";
+
+    searchWrapEl.appendChild(searchInput);
+
+    const listEl = document.createElement("div");
+    listEl.className = "kp-list";
+
+    panelEl.append(headerEl, searchWrapEl, listEl);
+    shadowRoot.append(styleEl, panelEl);
+
     closeBtn.addEventListener("mousedown", (e) => {
       e.preventDefault();
       hidePopover();
     });
 
-    const searchInput = shadowRoot.querySelector(".kp-search");
     searchInput.addEventListener("input", (e) => {
       currentQuery = e.target.value || "";
       clearTimeout(searchDebounceTimer);
@@ -614,30 +645,37 @@
   }
 
   function renderStateError(listEl) {
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "kp-empty";
+
+    const titleEl = document.createElement("div");
+    const subEl = document.createElement("div");
+    subEl.className = "kp-empty-sub";
+
     if (currentStateError.kind === "locked" || currentStateError.kind === "needs_setup") {
       const isSetup = currentStateError.kind === "needs_setup";
-      listEl.innerHTML = `
-        <div class="kp-empty">
-          <div>${isSetup ? "请先在 Keypulse 中设置主密码" : "Keypulse 已锁定"}</div>
-          <div style="opacity:0.7;margin-top:4px;">${isSetup ? "设置主密码并解锁后即可自动填充" : "解锁主窗口后即可使用自动填充"}</div>
-          <button class="kp-action-btn" type="button">${isSetup ? "打开 Keypulse 设置密码" : "打开 Keypulse 解锁"}</button>
-        </div>
-      `;
-      const btn = listEl.querySelector(".kp-action-btn");
+      titleEl.textContent = isSetup ? "请先在 Keypulse 中设置主密码" : "Keypulse 已锁定";
+      subEl.textContent = isSetup ? "设置主密码并解锁后即可自动填充" : "解锁主窗口后即可使用自动填充";
+
+      const btn = document.createElement("button");
+      btn.className = "kp-action-btn";
+      btn.type = "button";
+      btn.textContent = isSetup ? "打开 Keypulse 设置密码" : "打开 Keypulse 解锁";
       btn.addEventListener("mousedown", (e) => {
         e.preventDefault();
         chrome.runtime.sendMessage({ type: "KEYPULSE_UNLOCK" });
         hidePopover();
       });
+
+      emptyEl.append(titleEl, subEl, btn);
+      listEl.replaceChildren(emptyEl);
       return;
     }
 
-    listEl.innerHTML = `
-      <div class="kp-empty">
-        <div>未连接到本地 Keypulse 服务</div>
-        <div style="opacity:0.75;margin-top:4px;">请点击浏览器右上角 Keypulse 图标复制扩展 ID，并在 Keypulse「设置 → 浏览器扩展集成」中添加授权。</div>
-      </div>
-    `;
+    titleEl.textContent = "未连接到本地 Keypulse 服务";
+    subEl.textContent = "请点击浏览器右上角 Keypulse 图标复制扩展 ID，并在 Keypulse「设置 → 浏览器扩展集成」中添加授权。";
+    emptyEl.append(titleEl, subEl);
+    listEl.replaceChildren(emptyEl);
   }
 
   function renderList() {
@@ -663,7 +701,7 @@
         return;
       }
 
-      listEl.innerHTML = "";
+      listEl.replaceChildren();
       currentCredentials.forEach((cred) => {
         const row = document.createElement("div");
         row.className = "kp-item";
@@ -713,11 +751,14 @@
 
     // TOTP 验证码模式
     if (!currentItems.length) {
-      listEl.innerHTML = `<div class="kp-empty">${currentQuery ? "无匹配的验证码账号" : "Keypulse 中暂无 2FA 账号"}</div>`;
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "kp-empty";
+      emptyEl.textContent = currentQuery ? "无匹配的验证码账号" : "Keypulse 中暂无 2FA 账号";
+      listEl.replaceChildren(emptyEl);
       return;
     }
 
-    listEl.innerHTML = "";
+    listEl.replaceChildren();
     currentItems.forEach((item) => {
       const row = document.createElement("div");
       row.className = "kp-item";
