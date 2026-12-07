@@ -61,9 +61,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$VERSION" \
-            --generate-notes \
-            "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip" \
-            "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip" \
-            "dist/Keypulse-${GITHUB_REF_NAME}-Chrome-Extension.zip"
+          TAG_REF="refs/tags/${GITHUB_REF_NAME}"
+          TAG_NOTES=""
+          if [ "$(git cat-file -t "$TAG_REF" 2>/dev/null || true)" = "tag" ]; then
+            TAG_NOTES="$(git for-each-ref --format='%(contents)' "$TAG_REF")"
+          fi
+
+          if [ -n "$(printf '%s' "$TAG_NOTES" | tr -d '[:space:]')" ]; then
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$VERSION" \
+              --notes "$TAG_NOTES" \
+              "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip" \
+              "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip" \
+              "dist/Keypulse-${GITHUB_REF_NAME}-Chrome-Extension.zip"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$VERSION" \
+              --generate-notes \
+              "dist/Keypulse-${GITHUB_REF_NAME}-macOS-arm64.zip" \
+              "dist/Keypulse-${GITHUB_REF_NAME}-macOS-universal.zip" \
+              "dist/Keypulse-${GITHUB_REF_NAME}-Chrome-Extension.zip"
+          fi
