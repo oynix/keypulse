@@ -61,10 +61,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          TAG_REF="refs/tags/${GITHUB_REF_NAME}"
           TAG_NOTES=""
-          if [ "$(git cat-file -t "$TAG_REF" 2>/dev/null || true)" = "tag" ]; then
-            TAG_NOTES="$(git for-each-ref --format='%(contents)' "$TAG_REF")"
+          TAG_OBJ_TYPE="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.type' 2>/dev/null || true)"
+          if [ "$TAG_OBJ_TYPE" = "tag" ]; then
+            TAG_OBJ_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
+            TAG_NOTES="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_OBJ_SHA}" --jq '.message')"
           fi
 
           if [ -n "$(printf '%s' "$TAG_NOTES" | tr -d '[:space:]')" ]; then
