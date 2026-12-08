@@ -6,7 +6,7 @@
 
 <p align="center">macOS 上的 2FA 验证器和密码管理器，常驻菜单栏，网页里能直接填。</p>
 
-[介绍文章](https://oynix.com/2026/11/0079dfcda8a4/#more)
+[介绍文章](https://oynix.com/2026/11/1dce2103bf8a/)
 
 Keypulse 是一个原生 macOS 应用，用来管理 TOTP 验证码、登录账号和敏感笔记。数据默认只保存在本机；开启 S3 备份后，上传的也只是加密后的密文。
 
