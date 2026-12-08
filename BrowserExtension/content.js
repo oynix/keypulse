@@ -38,6 +38,18 @@
     "captcha", "图形验证码", "手机号", "邮箱"
   ];
 
+  // 少数自定义主题（如 DMIT 使用的 WHMCS 模板）把两步验证输入框命名为 key，且没有
+  // otp/code/autocomplete 等语义线索。这里用「name/id 精确命中 + 4~8 位长度」作为弱信号，
+  // 并排除 API key、授权码、优惠券等同样可能叫 key 的字段，避免误弹验证码面板。
+  const OTP_KEY_NAME_TOKENS = new Set([
+    "key", "authkey", "totpkey", "otpkey", "mfakey", "2fakey", "securitykey", "codekey"
+  ]);
+
+  const NON_OTP_KEY_CONTEXT = [
+    "api key", "api_key", "apikey", "access key", "secret key", "private key", "public key",
+    "ssh key", "license", "licence", "激活码", "授权码", "序列号", "优惠券", "邀请码", "礼品卡"
+  ];
+
   const EXCLUDED_CRED_SELF_KEYWORDS = [
     "search", "query", "keyword", "filter", "zip", "postal",
     "street-address", "street_address", "shipping-address", "billing-address", "mailing-address",
@@ -125,6 +137,16 @@
     return text.slice(0, 600).toLowerCase();
   }
 
+  function hasOtpKeyNameHint(input) {
+    const tokens = `${input.name || ""} ${input.id || ""}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+    if (!tokens.some((token) => OTP_KEY_NAME_TOKENS.has(token))) return false;
+    const maxLength = input.maxLength;
+    return maxLength >= 4 && maxLength <= 8;
+  }
+
   function isLikelyOTPInput(input) {
     if (!isEditableInput(input)) return false;
     const type = (input.type || "text").toLowerCase();
@@ -159,6 +181,13 @@
 
     if (/\b(code|pin)\b/.test(selfHints) && type !== "password") {
       return true;
+    }
+
+    if (type !== "password" && hasOtpKeyNameHint(input)) {
+      const keyContext = `${selfHints} ${collectContextText(input)}`;
+      if (!NON_OTP_KEY_CONTEXT.some((kw) => keyContext.includes(kw))) {
+        return true;
+      }
     }
 
     if (type !== "password") {
