@@ -2,20 +2,21 @@
   if (window.__keypulseInjected) return;
   window.__keypulseInjected = true;
 
-  const OTP_ATTR_KEYWORDS = [
-    "one-time-code", "one-time", "onetime", "otp", "totp", "2fa", "tfa", "mfa",
-    "two-factor", "twofactor", "two_factor", "two-step", "twostep", "two_step",
-    "verification", "verify-code", "verifycode", "passcode", "authcode", "auth-code",
-    "auth_code", "authenticator", "security-code", "securitycode", "mfacode", "otpcode",
-    "6-digit", "6 digit", "six-digit", "token",
-    "验证码", "动态码", "动态口令", "安全码", "二步验证", "两步验证", "身份验证"
+  // 强 2FA 语义（英文词边界匹配，避免子串误伤如 TextInputWithTokens / hotspot / artifact）
+  const STRONG_OTP_EN_REGEX = /(?:^|[^a-z0-9])(one-time-code|one-time-passcode|onetimecode|otp|totp|2fa|tfa|mfa|two-factor|twofactor|two_factor|two-step|twostep|two_step|passcode|authcode|auth-code|auth_code|authenticator|security-code|securitycode|mfacode|otpcode|6-digit|six-digit|otp-token|otp_token|totp-token|totp_token|mfa-token|mfa_token|2fa-token|2fa_token)(?:$|[^a-z0-9])/;
+  const STRONG_OTP_ZH_KEYWORDS = [
+    "动态码", "动态口令", "动态验证码", "两步验证", "二步验证", "身份验证器", "安全码"
   ];
 
-  const CONTEXT_2FA_KEYWORDS = [
-    "authenticator", "two-factor", "two factor", "2-factor", "2fa",
-    "two-step", "two step", "2-step", "verification code", "security code",
-    "one-time", "6-digit", "6 digit", "six-digit", "totp", "mfa",
-    "enter code", "enter the code", "backup code",
+  // 弱/中 2FA 语义（普通“验证码”或 verification 等，仅在当前域名命中已保存 2FA 账号时才主动弹出）
+  const WEAK_OTP_EN_REGEX = /(?:^|[^a-z0-9])(verification|verify-code|verifycode|verify_code|verification-code|verification_code)(?:$|[^a-z0-9])/;
+  const WEAK_OTP_ZH_KEYWORDS = [
+    "验证码", "身份验证"
+  ];
+
+  // 上下文 2FA 提示（去掉易误伤的裸 "one-time"，避免一次性付款等表单误弹）
+  const CONTEXT_2FA_EN_REGEX = /(?:^|[^a-z0-9])(authenticator|two-factor|two factor|2-factor|2fa|two-step|two step|2-step|verification code|security code|one-time code|one-time password|6-digit|6 digit|six-digit|totp|mfa|enter the code|backup code)(?:$|[^a-z0-9])/;
+  const CONTEXT_2FA_ZH_KEYWORDS = [
     "动态验证码", "两步验证", "二步验证", "身份验证器", "验证器", "动态口令"
   ];
 
@@ -31,16 +32,20 @@
 
   const EXCLUDED_OTP_SELF_KEYWORDS = [
     "email", "e-mail", "username", "user-name", "userid", "passwd",
-    "search", "zip", "postal", "street-address", "card-number", "credit",
-    "cvv", "cvc", "coupon", "promo", "discount", "referral", "invite",
+    "search", "query", "keyword", "filter", "topic", "topics", "tag", "tags",
+    "zip", "postal", "postcode", "postal code", "zip code", "street-address",
+    "card-number", "credit", "cvv", "cvc",
+    "coupon", "promo", "discount", "referral", "invite",
     "country-code", "country_code", "countrycode", "area-code", "area_code",
     "postal-code", "postal_code", "postalcode", "zip-code", "zip_code", "zipcode",
-    "captcha", "图形验证码", "手机号", "邮箱"
+    "order", "tracking", "product",
+    "captcha", "sms", "图形验证码", "图片验证码", "短信验证码", "手机号", "邮箱",
+    "邮编", "邮政编码", "区号", "邀请码", "优惠码", "折扣码", "搜索"
   ];
 
   // 少数自定义主题（如 DMIT 使用的 WHMCS 模板）把两步验证输入框命名为 key，且没有
   // otp/code/autocomplete 等语义线索。这里用「name/id 精确命中 + 4~8 位长度」作为弱信号，
-  // 并排除 API key、授权码、优惠券等同样可能叫 key 的字段，避免误弹验证码面板。
+  // 仅在当前域名命中已保存 2FA 账号时才弹出，并排除 API key、授权码、优惠券等字段。
   const OTP_KEY_NAME_TOKENS = new Set([
     "key", "authkey", "totpkey", "otpkey", "mfakey", "2fakey", "securitykey", "codekey"
   ]);
@@ -51,7 +56,8 @@
   ];
 
   const EXCLUDED_CRED_SELF_KEYWORDS = [
-    "search", "query", "keyword", "filter", "zip", "postal",
+    "search", "query", "keyword", "filter", "topic", "topics", "tag", "tags",
+    "zip", "postal", "postcode",
     "street-address", "street_address", "shipping-address", "billing-address", "mailing-address",
     "card-number", "card_number", "cardnumber", "credit-card", "creditcard",
     "cvv", "cvc", "coupon", "promo", "invite", "captcha", "图形验证码", "搜索"
@@ -59,10 +65,16 @@
 
   let activeInput = null;
   let activeMode = null; // "totp" | "credentials"
+  let activeIsManual = false;
+  let activeTriggerStrength = "strong"; // "strong" | "weak"
+  let lastContextMenuInput = null;
   let isProgrammaticFill = false;
   let requestSeq = 0;
   let hostContainer = null;
   let shadowRoot = null;
+  let toastContainer = null;
+  let toastShadowRoot = null;
+  let toastHideTimer = null;
   let currentItems = [];
   let currentMatchedCount = 0;
   let currentCredentials = [];
@@ -105,15 +117,61 @@
     return [];
   }
 
+  function isNonAuthWidget(input) {
+    const type = (input.type || "text").toLowerCase();
+    if (type === "search") return true;
+
+    const role = (input.getAttribute("role") || "").trim().toLowerCase();
+    if (role === "combobox" || role === "searchbox" || role === "spinbutton") {
+      return true;
+    }
+
+    const hasPopup = (input.getAttribute("aria-haspopup") || "").trim().toLowerCase();
+    if (hasPopup === "listbox" || hasPopup === "tree" || hasPopup === "grid" || hasPopup === "dialog") {
+      return true;
+    }
+
+    const ariaAuto = (input.getAttribute("aria-autocomplete") || "").trim().toLowerCase();
+    if (ariaAuto === "list" || ariaAuto === "both") {
+      return true;
+    }
+
+    return false;
+  }
+
+  function countVisibleEditableInputsInScope(input) {
+    const scope = input.closest("form") || input.parentElement?.parentElement?.parentElement;
+    if (!scope) return 1;
+    let count = 0;
+    for (const el of scope.querySelectorAll("input, textarea")) {
+      if (el instanceof HTMLTextAreaElement) {
+        if (el.disabled || el.readOnly) continue;
+      } else if (!isEditableInput(el)) {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        count++;
+        if (count >= 4) return count;
+      }
+    }
+    return count;
+  }
+
+  function has2FAContextText(text) {
+    if (!text) return false;
+    return CONTEXT_2FA_EN_REGEX.test(text) || CONTEXT_2FA_ZH_KEYWORDS.some((kw) => text.includes(kw));
+  }
+
   function collectSelfHintText(input) {
+    // 仅采集语义属性，不拼入 className（避免 UI 组件类名如 TextInputWithTokens / 随机哈希误触发）
     const parts = [
       input.getAttribute("autocomplete") || "",
       input.name || "",
       input.id || "",
       input.placeholder || "",
       input.getAttribute("aria-label") || "",
-      input.getAttribute("data-testid") || "",
-      input.className || ""
+      input.getAttribute("data-testid") || ""
     ];
 
     if (input.id) {
@@ -147,61 +205,98 @@
     return maxLength >= 4 && maxLength <= 8;
   }
 
-  function isLikelyOTPInput(input) {
-    if (!isEditableInput(input)) return false;
+  /// 识别验证码输入框并分级：
+  /// - "strong"：高置信度（one-time-code、分格框、明确 2FA/TOTP/OTP 属性），允许无条件弹出
+  /// - "weak"：中/弱信号（普通“验证码”、短 code/pin、上下文提示、WHMCS key），仅当前域名命中已保存 2FA 账号时才弹出
+  function classifyOTPInput(input) {
+    if (!isEditableInput(input) || isNonAuthWidget(input)) return null;
     const type = (input.type || "text").toLowerCase();
-    if (type === "email") return false;
+    if (type === "email") return null;
 
     const autocomplete = (input.getAttribute("autocomplete") || "").trim().toLowerCase();
     if (autocomplete.includes("one-time-code")) {
-      return true;
+      return "strong";
     }
 
     if (findSplitOTPInputs(input).length >= 4) {
-      return true;
+      return "strong";
     }
 
-    if (autocomplete === "email" || autocomplete === "username" || autocomplete === "current-password" || autocomplete === "new-password" || EXCLUDED_AUTOCOMPLETE.has(autocomplete)) {
-      return false;
+    if (
+      autocomplete === "email" ||
+      autocomplete === "username" ||
+      autocomplete === "current-password" ||
+      autocomplete === "new-password" ||
+      EXCLUDED_AUTOCOMPLETE.has(autocomplete)
+    ) {
+      return null;
     }
 
     const selfHints = collectSelfHintText(input);
-    const hasExplicitOTPAttr = OTP_ATTR_KEYWORDS.some((kw) => selfHints.includes(kw));
     const hasExcludedSelf = EXCLUDED_OTP_SELF_KEYWORDS.some((kw) => selfHints.includes(kw));
-    if (hasExcludedSelf && !hasExplicitOTPAttr) {
-      return false;
+    const hasStrongOTP = STRONG_OTP_EN_REGEX.test(selfHints) || STRONG_OTP_ZH_KEYWORDS.some((kw) => selfHints.includes(kw));
+
+    if (hasExcludedSelf && !hasStrongOTP) {
+      return null;
     }
 
-    if (hasExplicitOTPAttr) {
-      if (type === "password" && !selfHints.includes("otp") && !selfHints.includes("2fa") && !selfHints.includes("tfa") && !selfHints.includes("authenticator") && !selfHints.includes("动态") && !selfHints.includes("验证")) {
-        return false;
+    if (hasStrongOTP) {
+      if (
+        type === "password" &&
+        !STRONG_OTP_EN_REGEX.test(selfHints) &&
+        !STRONG_OTP_ZH_KEYWORDS.some((kw) => selfHints.includes(kw))
+      ) {
+        return null;
       }
-      return true;
+      return "strong";
     }
 
-    if (/\b(code|pin)\b/.test(selfHints) && type !== "password") {
-      return true;
+    if (type === "password") {
+      return null;
     }
 
-    if (type !== "password" && hasOtpKeyNameHint(input)) {
+    const hasWeakOTP = WEAK_OTP_EN_REGEX.test(selfHints) || WEAK_OTP_ZH_KEYWORDS.some((kw) => selfHints.includes(kw));
+    if (hasWeakOTP) {
+      return "weak";
+    }
+
+    const visibleInputsCount = countVisibleEditableInputsInScope(input);
+    const contextText = visibleInputsCount <= 2 ? collectContextText(input) : "";
+    const has2FAContext = has2FAContextText(contextText);
+
+    if (/\b(code|pin)\b/.test(selfHints) && visibleInputsCount <= 2) {
+      const inputMode = (input.getAttribute("inputmode") || "").toLowerCase();
+      const maxLen = input.maxLength;
+      const hasNumericOrShortShape =
+        inputMode === "numeric" ||
+        type === "tel" ||
+        type === "number" ||
+        (maxLen >= 4 && maxLen <= 8);
+      if (hasNumericOrShortShape || has2FAContext) {
+        return "weak";
+      }
+    }
+
+    if (hasOtpKeyNameHint(input)) {
       const keyContext = `${selfHints} ${collectContextText(input)}`;
       if (!NON_OTP_KEY_CONTEXT.some((kw) => keyContext.includes(kw))) {
-        return true;
+        return "weak";
       }
     }
 
-    if (type !== "password") {
-      const contextText = collectContextText(input);
-      if (CONTEXT_2FA_KEYWORDS.some((kw) => contextText.includes(kw))) {
-        return true;
-      }
+    if (visibleInputsCount <= 2 && has2FAContext) {
+      return "weak";
     }
 
-    return false;
+    return null;
+  }
+
+  function isLikelyOTPInput(input) {
+    return classifyOTPInput(input) !== null;
   }
 
   function isLikelyPasswordInput(input) {
-    if (!isEditableInput(input)) return false;
+    if (!isEditableInput(input) || isNonAuthWidget(input)) return false;
     if (isLikelyOTPInput(input)) return false;
 
     const type = (input.type || "").toLowerCase();
@@ -231,7 +326,7 @@
   }
 
   function isLikelyUsernameInput(input) {
-    if (!isEditableInput(input)) return false;
+    if (!isEditableInput(input) || isNonAuthWidget(input)) return false;
     if (isLikelyPasswordInput(input) || isLikelyOTPInput(input)) return false;
 
     const type = (input.type || "text").toLowerCase();
@@ -262,10 +357,15 @@
     return false;
   }
 
-  function detectInputMode(input) {
-    if (!isEditableInput(input)) return null;
-    if (isLikelyOTPInput(input)) return "totp";
-    if (isLikelyPasswordInput(input) || isLikelyUsernameInput(input)) return "credentials";
+  function detectInputTrigger(input) {
+    if (!isEditableInput(input) || isNonAuthWidget(input)) return null;
+    const otpStrength = classifyOTPInput(input);
+    if (otpStrength) {
+      return { mode: "totp", strength: otpStrength };
+    }
+    if (isLikelyPasswordInput(input) || isLikelyUsernameInput(input)) {
+      return { mode: "credentials", strength: "strong" };
+    }
     return null;
   }
 
@@ -725,6 +825,18 @@
 
     if (activeMode === "credentials") {
       if (!currentCredentials.length) {
+        if (activeIsManual) {
+          const emptyEl = document.createElement("div");
+          emptyEl.className = "kp-empty";
+          const titleEl = document.createElement("div");
+          titleEl.textContent = "当前站点暂无匹配的账号密码";
+          const subEl = document.createElement("div");
+          subEl.className = "kp-empty-sub";
+          subEl.textContent = `请在 Keypulse 中为账号配置匹配域名（${window.location.hostname}）并填写用户名和密码。`;
+          emptyEl.append(titleEl, subEl);
+          listEl.replaceChildren(emptyEl);
+          return;
+        }
         // 严格域名匹配模式下无命中账号时静默隐藏，避免打扰普通输入框
         hidePopover();
         return;
@@ -748,7 +860,7 @@
 
         const badge = document.createElement("span");
         badge.className = "kp-badge";
-        badge.textContent = "账密";
+        badge.textContent = cred.hasTOTP ? "账密 + 2FA" : "账密";
         titleRow.appendChild(badge);
 
         meta.appendChild(titleRow);
@@ -769,6 +881,14 @@
           e.preventDefault();
           if (activeInput) {
             fillCredentialIntoForm(activeInput, cred);
+          }
+          if (cred.hasTOTP && cred.totpCode) {
+            copyTextToClipboard(cred.totpCode).then((copied) => {
+              if (copied) {
+                const displayCode = cred.formattedTOTPCode || cred.totpCode;
+                showToast(`已自动复制 2FA 验证码：${displayCode}`);
+              }
+            });
           }
           hidePopover();
         });
@@ -890,8 +1010,122 @@
     return null;
   }
 
+  async function copyTextToClipboard(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(clean);
+        return true;
+      }
+    } catch {
+      // 某些页面或 iframe 未授予 clipboard-write 权限，回退到 execCommand
+    }
+
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = clean;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.top = "-9999px";
+      textarea.style.left = "-9999px";
+      textarea.style.opacity = "0";
+      document.documentElement.appendChild(textarea);
+      const prevActive = document.activeElement;
+      textarea.select();
+      const ok = document.execCommand("copy");
+      textarea.remove();
+      if (prevActive && typeof prevActive.focus === "function") {
+        isProgrammaticFill = true;
+        try {
+          prevActive.focus();
+        } finally {
+          isProgrammaticFill = false;
+        }
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function ensureToast() {
+    if (toastContainer && toastShadowRoot) return;
+
+    toastContainer = document.createElement("div");
+    toastContainer.style.position = "fixed";
+    toastContainer.style.zIndex = "2147483647";
+    toastContainer.style.top = "16px";
+    toastContainer.style.right = "16px";
+    toastContainer.style.pointerEvents = "none";
+    toastContainer.style.display = "none";
+
+    toastShadowRoot = toastContainer.attachShadow({ mode: "closed" });
+
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `
+      :host {
+        all: initial;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+      }
+      .kp-toast {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 14px;
+        border-radius: 10px;
+        background: rgba(28, 28, 32, 0.92);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+        color: #f5f5f7;
+        font-size: 12.5px;
+        font-weight: 500;
+        letter-spacing: 0.1px;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+      .kp-toast-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #34c759;
+        flex-shrink: 0;
+      }
+    `;
+
+    const toastEl = document.createElement("div");
+    toastEl.className = "kp-toast";
+
+    const dotEl = document.createElement("span");
+    dotEl.className = "kp-toast-dot";
+
+    const textEl = document.createElement("span");
+    textEl.className = "kp-toast-text";
+
+    toastEl.append(dotEl, textEl);
+    toastShadowRoot.append(styleEl, toastEl);
+    document.documentElement.appendChild(toastContainer);
+  }
+
+  function showToast(message) {
+    ensureToast();
+    const textEl = toastShadowRoot.querySelector(".kp-toast-text");
+    if (textEl) textEl.textContent = message;
+    toastContainer.style.display = "block";
+
+    clearTimeout(toastHideTimer);
+    toastHideTimer = setTimeout(() => {
+      if (toastContainer) {
+        toastContainer.style.display = "none";
+      }
+    }, 2600);
+  }
+
   function fetchTOTPAccounts() {
     const seq = ++requestSeq;
+    const isWeakAuto = !activeIsManual && activeTriggerStrength === "weak";
+
     chrome.runtime.sendMessage(
       {
         type: "KEYPULSE_QUERY",
@@ -902,16 +1136,32 @@
         if (seq !== requestSeq || activeMode !== "totp") return;
         const err = parseResponseError(response);
         if (err) {
+          // 弱信号自动触发时遇到未连接/锁定等状态静默隐藏，避免打扰普通表单
+          if (isWeakAuto) {
+            hidePopover();
+            return;
+          }
           currentStateError = err;
           currentItems = [];
           currentMatchedCount = 0;
+          hostContainer.style.display = "block";
           renderList();
           return;
         }
+
         currentStateError = null;
         currentItems = response.items || [];
         currentMatchedCount = response.matchedCount || 0;
+
+        // 弱信号自动触发必须当前站点命中已保存 2FA 账号才展示浮层
+        if (isWeakAuto && currentMatchedCount === 0 && !currentQuery) {
+          hidePopover();
+          return;
+        }
+
+        hostContainer.style.display = "block";
         renderList();
+        startCountdown();
       }
     );
   }
@@ -927,8 +1177,8 @@
         if (seq !== requestSeq || activeMode !== "credentials") return;
         const err = parseResponseError(response);
         if (err) {
-          // 凭据框仅在已锁定/未设置主密码时显示解锁提示；未连接时静默避免在所有登录框刷屏报错
-          if (err.kind === "locked" || err.kind === "needs_setup") {
+          // 凭据框仅在已锁定/未设置主密码或手动触发时显示提示；自动触发未连接时静默避免刷屏报错
+          if (activeIsManual || err.kind === "locked" || err.kind === "needs_setup") {
             currentStateError = err;
             currentCredentials = [];
             hostContainer.style.display = "block";
@@ -941,8 +1191,8 @@
         currentStateError = null;
         let credentials = response.credentials || [];
 
-        // 当点击的是密码框时，尝试读取已填写的账号作为额外过滤条件
-        if (activeInput && isLikelyPasswordInput(activeInput) && credentials.length > 0) {
+        // 当点击的是密码框时，尝试读取已填写的账号作为额外过滤条件（手动唤出时展示该站全部账号方便挑选）
+        if (!activeIsManual && activeInput && isLikelyPasswordInput(activeInput) && credentials.length > 0) {
           const detectedUsername = extractCurrentUsername(activeInput);
           if (detectedUsername) {
             const lower = detectedUsername.toLowerCase();
@@ -956,7 +1206,7 @@
         }
 
         currentCredentials = credentials;
-        if (currentCredentials.length > 0) {
+        if (currentCredentials.length > 0 || activeIsManual) {
           hostContainer.style.display = "block";
           renderList();
         } else {
@@ -966,9 +1216,14 @@
     );
   }
 
-  function showPopover(input, mode) {
+  function showPopover(input, mode, options = {}) {
+    const manual = Boolean(options.manual);
+    const strength = options.strength || "strong";
+
     activeInput = input;
     activeMode = mode;
+    activeIsManual = manual;
+    activeTriggerStrength = strength;
     currentQuery = "";
     currentStateError = null;
     ensurePopover();
@@ -978,11 +1233,16 @@
 
     positionPopover(input);
     if (mode === "totp") {
-      hostContainer.style.display = "block";
+      clearInterval(countdownTimer);
+      if (manual || strength === "strong") {
+        hostContainer.style.display = "block";
+      } else {
+        // 弱信号先保持隐藏，等确认当前域名有匹配 2FA 账号后再展示
+        hostContainer.style.display = "none";
+      }
       fetchTOTPAccounts();
-      startCountdown();
     } else {
-      // 凭据模式先查询严格域名匹配结果，命中或处于锁定态再展示浮层
+      // 凭据模式先查询严格域名匹配结果，命中、处于锁定态或手动唤出时再展示浮层
       clearInterval(countdownTimer);
       fetchStrictCredentials();
     }
@@ -997,15 +1257,64 @@
     countdownTimer = null;
     activeInput = null;
     activeMode = null;
+    activeIsManual = false;
+    activeTriggerStrength = "strong";
   }
 
   function handleTargetActivation(target) {
     if (isProgrammaticFill) return;
-    const mode = detectInputMode(target);
-    if (mode) {
-      showPopover(target, mode);
+    const trigger = detectInputTrigger(target);
+    if (trigger) {
+      showPopover(target, trigger.mode, { manual: false, strength: trigger.strength });
     }
   }
+
+  function resolveManualTargetInput(fromContextMenu) {
+    if (fromContextMenu && lastContextMenuInput && document.contains(lastContextMenuInput) && isEditableInput(lastContextMenuInput)) {
+      return lastContextMenuInput;
+    }
+    const active = document.activeElement;
+    if (active && isEditableInput(active)) {
+      return active;
+    }
+    if (lastContextMenuInput && document.contains(lastContextMenuInput) && isEditableInput(lastContextMenuInput)) {
+      return lastContextMenuInput;
+    }
+    return null;
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || message.type !== "KEYPULSE_MANUAL_OPEN") {
+      return false;
+    }
+
+    const fromContextMenu = Boolean(message.fromContextMenu);
+    // 快捷键广播给所有 frame 时，仅当前拥有焦点的 frame 响应
+    if (!fromContextMenu && !document.hasFocus()) {
+      return false;
+    }
+
+    const targetInput = resolveManualTargetInput(fromContextMenu);
+    if (!targetInput) {
+      if (fromContextMenu) {
+        showToast("请先点击一个可编辑输入框");
+      }
+      sendResponse({ ok: false });
+      return false;
+    }
+
+    const mode = message.mode === "credentials" ? "credentials" : "totp";
+    showPopover(targetInput, mode, { manual: true, strength: "strong" });
+    sendResponse({ ok: true });
+    return false;
+  });
+
+  document.addEventListener("contextmenu", (e) => {
+    const target = getEventTarget(e);
+    if (isEditableInput(target)) {
+      lastContextMenuInput = target;
+    }
+  }, true);
 
   document.addEventListener("focusin", (e) => {
     handleTargetActivation(getEventTarget(e));
@@ -1016,9 +1325,9 @@
       return;
     }
     const target = getEventTarget(e);
-    const mode = detectInputMode(target);
-    if (mode) {
-      showPopover(target, mode);
+    const trigger = detectInputTrigger(target);
+    if (trigger) {
+      showPopover(target, trigger.mode, { manual: false, strength: trigger.strength });
     } else if (hostContainer && hostContainer.style.display !== "none") {
       hidePopover();
     }

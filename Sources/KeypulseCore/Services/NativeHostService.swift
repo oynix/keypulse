@@ -53,19 +53,26 @@ public struct NativeHostCredentialItem: Codable, Equatable, Sendable {
     public let username: String
     public let password: String
     public let hasTOTP: Bool
+    /// 若该账号同时配置了 2FA，随凭据返回当前周期的一次性动态码供填充账密后自动复制（严禁返回 secret）
+    public let totpCode: String?
+    public let formattedTOTPCode: String?
 
     public init(
         id: String,
         title: String,
         username: String,
         password: String,
-        hasTOTP: Bool
+        hasTOTP: Bool,
+        totpCode: String? = nil,
+        formattedTOTPCode: String? = nil
     ) {
         self.id = id
         self.title = title
         self.username = username
         self.password = password
         self.hasTOTP = hasTOTP
+        self.totpCode = totpCode
+        self.formattedTOTPCode = formattedTOTPCode
     }
 }
 
@@ -304,12 +311,24 @@ public enum NativeHostService {
                 guard !account.accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && account.hasPassword else {
                     return nil
                 }
+                let totpCode: String?
+                let formattedTOTPCode: String?
+                if account.hasTOTP, let generated = try? TOTPGenerator.generateCode(for: account, at: date) {
+                    totpCode = generated
+                    formattedTOTPCode = TOTPGenerator.formatCode(generated)
+                } else {
+                    totpCode = nil
+                    formattedTOTPCode = nil
+                }
+
                 return NativeHostCredentialItem(
                     id: account.id.uuidString,
                     title: account.displayTitle,
                     username: account.accountName,
                     password: account.password,
-                    hasTOTP: account.hasTOTP
+                    hasTOTP: account.hasTOTP,
+                    totpCode: totpCode,
+                    formattedTOTPCode: formattedTOTPCode
                 )
             }
 

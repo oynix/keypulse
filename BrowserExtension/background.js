@@ -1,4 +1,73 @@
 const NATIVE_HOST_NAME = "com.authenticator.keypulse.host";
+const MENU_FILL_TOTP_ID = "keypulse-fill-totp";
+const MENU_FILL_CREDENTIALS_ID = "keypulse-fill-credentials";
+
+function ensureContextMenus() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_FILL_TOTP_ID,
+      title: "Keypulse：填充 2FA 验证码",
+      contexts: ["editable"]
+    });
+    chrome.contextMenus.create({
+      id: MENU_FILL_CREDENTIALS_ID,
+      title: "Keypulse：填充账号密码",
+      contexts: ["editable"]
+    });
+  });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureContextMenus();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureContextMenus();
+});
+
+function triggerManualOpenInTab(tabId, mode, options = {}) {
+  if (typeof tabId !== "number") return;
+  const payload = {
+    type: "KEYPULSE_MANUAL_OPEN",
+    mode,
+    fromContextMenu: Boolean(options.fromContextMenu)
+  };
+  const sendOptions = typeof options.frameId === "number" ? { frameId: options.frameId } : undefined;
+  chrome.tabs.sendMessage(tabId, payload, sendOptions, () => {
+    // 忽略特殊页面（如 chrome://）未注入 content script 的错误
+    void chrome.runtime.lastError;
+  });
+}
+
+if (chrome.contextMenus) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab?.id) return;
+    if (info.menuItemId === MENU_FILL_TOTP_ID) {
+      triggerManualOpenInTab(tab.id, "totp", { frameId: info.frameId, fromContextMenu: true });
+    } else if (info.menuItemId === MENU_FILL_CREDENTIALS_ID) {
+      triggerManualOpenInTab(tab.id, "credentials", { frameId: info.frameId, fromContextMenu: true });
+    }
+  });
+}
+
+if (chrome.commands) {
+  chrome.commands.onCommand.addListener((command) => {
+    const mode =
+      command === "open-keypulse-credentials"
+        ? "credentials"
+        : command === "open-keypulse-totp"
+          ? "totp"
+          : null;
+    if (!mode) return;
+
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const activeTab = tabs && tabs[0];
+      if (!activeTab?.id) return;
+      triggerManualOpenInTab(activeTab.id, mode, { fromContextMenu: false });
+    });
+  });
+}
 
 function sendToNativeHost(payload) {
   return new Promise((resolve) => {

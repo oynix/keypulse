@@ -123,4 +123,48 @@ final class NativeHostServiceTests: XCTestCase {
         )
         XCTAssertEqual(searchResp.items?.count, 0)
     }
+
+    func testQueryCredentialsIncludesCurrentTOTPCodeWithoutLeakingSecret() throws {
+        let withTOTP = TOTPAccount(
+            issuer: "GitHub",
+            accountName: "alice@example.com",
+            password: "s3cr3t-password",
+            secret: "JBSWY3DPEHPK3PXP",
+            domains: ["github.com"]
+        )
+        let passwordOnly = TOTPAccount(
+            issuer: "GitHub Alt",
+            accountName: "bob@example.com",
+            password: "alt-password",
+            secret: "",
+            domains: ["github.com"]
+        )
+
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let expectedCode = try TOTPGenerator.generateCode(for: withTOTP, at: date)
+
+        let response = NativeHostService.handle(
+            request: NativeHostRequest(action: "query_credentials", host: "github.com"),
+            accounts: [withTOTP, passwordOnly],
+            at: date
+        )
+
+        XCTAssertTrue(response.ok)
+        XCTAssertEqual(response.credentials?.count, 2)
+
+        let first = try XCTUnwrap(response.credentials?.first)
+        XCTAssertTrue(first.hasTOTP)
+        XCTAssertEqual(first.totpCode, expectedCode)
+        XCTAssertEqual(first.formattedTOTPCode, TOTPGenerator.formatCode(expectedCode))
+
+        let second = try XCTUnwrap(response.credentials?.last)
+        XCTAssertFalse(second.hasTOTP)
+        XCTAssertNil(second.totpCode)
+        XCTAssertNil(second.formattedTOTPCode)
+
+        // 严禁泄露 Base32 密钥
+        let jsonData = try JSONEncoder().encode(response)
+        let jsonString = String(data: jsonData, encoding: .utf8) ?? ""
+        XCTAssertFalse(jsonString.contains("JBSWY3DPEHPK3PXP"))
+    }
 }
