@@ -111,6 +111,7 @@ struct KeypulseApp: App {
     @StateObject private var updateManager = UpdateManager()
     @StateObject private var browserHostManager = BrowserHostManager()
     @StateObject private var cloudBackupManager = CloudBackupManager()
+    @StateObject private var launchAtLoginManager = LaunchAtLoginManager()
     @StateObject private var ipcCoordinator = VaultIPCCoordinator()
     @Environment(\.openWindow) private var openWindow
 
@@ -126,7 +127,8 @@ struct KeypulseApp: App {
                 biometricManager: biometricManager,
                 updateManager: updateManager,
                 browserHostManager: browserHostManager,
-                cloudBackupManager: cloudBackupManager
+                cloudBackupManager: cloudBackupManager,
+                launchAtLoginManager: launchAtLoginManager
             )
             .frame(minWidth: 520, minHeight: 520)
             .onAppear {

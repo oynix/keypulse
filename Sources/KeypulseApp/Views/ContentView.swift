@@ -16,6 +16,7 @@ struct ContentView: View {
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var browserHostManager: BrowserHostManager
     @ObservedObject var cloudBackupManager: CloudBackupManager
+    @ObservedObject var launchAtLoginManager: LaunchAtLoginManager
 
     @State private var searchText: String = ""
     @State private var selectedCategory: ItemCategoryFilter = .login
@@ -146,6 +147,7 @@ struct ContentView: View {
                 updateManager: updateManager,
                 browserHostManager: browserHostManager,
                 cloudBackupManager: cloudBackupManager,
+                launchAtLoginManager: launchAtLoginManager,
                 onImportJSON: { importJSON() },
                 onExportJSON: { exportJSON() }
             )

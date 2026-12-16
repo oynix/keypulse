@@ -8,6 +8,7 @@ struct SettingsView: View {
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var browserHostManager: BrowserHostManager
     @ObservedObject var cloudBackupManager: CloudBackupManager
+    @ObservedObject var launchAtLoginManager: LaunchAtLoginManager
     let onImportJSON: () -> Void
     let onExportJSON: () -> Void
 
@@ -59,6 +60,7 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    generalSection
                     securitySection
                     cloudBackupSection
                     backupSection
@@ -70,6 +72,8 @@ struct SettingsView: View {
         }
         .frame(width: 490, height: 600)
         .onAppear {
+            launchAtLoginManager.statusMessage = nil
+            launchAtLoginManager.refreshStatus()
             browserHostManager.reload()
             updateManager.checkFeedbackMessage = nil
             s3Draft = cloudBackupManager.config
@@ -87,6 +91,69 @@ struct SettingsView: View {
         } message: {
             Text("Keypulse 会先验证云端密文完整性与主密码，验证通过后将替换本地数据。")
         }
+    }
+
+    // MARK: - 通用设置区
+
+    private var generalSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("通用", systemImage: "gearshape")
+                .font(.subheadline.weight(.semibold))
+
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("开机自动开启")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Text("登录 macOS 时自动启动 Keypulse 并常驻顶部菜单栏")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer()
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { launchAtLoginManager.isEnabled },
+                        set: { launchAtLoginManager.setEnabled($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+
+            if launchAtLoginManager.requiresApproval {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.orange)
+                    Text("请在系统设置「登录项」中允许 Keypulse")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                    Spacer()
+                    Button("打开登录项设置") {
+                        launchAtLoginManager.openSystemLoginItemsSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            } else if let statusMessage = launchAtLoginManager.statusMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: launchAtLoginManager.isErrorMessage ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                        .foregroundColor(launchAtLoginManager.isErrorMessage ? .orange : .secondary)
+                    Text(statusMessage)
+                        .font(.caption)
+                        .foregroundColor(launchAtLoginManager.isErrorMessage ? .orange : .secondary)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 
     // MARK: - 安全与主密码区
