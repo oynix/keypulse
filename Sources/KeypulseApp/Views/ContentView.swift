@@ -18,6 +18,8 @@ struct ContentView: View {
     @ObservedObject var cloudBackupManager: CloudBackupManager
     @ObservedObject var launchAtLoginManager: LaunchAtLoginManager
 
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var searchText: String = ""
     @State private var selectedCategory: ItemCategoryFilter = .login
     @State private var showingAddSheet: Bool = false
@@ -25,11 +27,24 @@ struct ContentView: View {
     @State private var editingAccount: TOTPAccount?
     @State private var deletingAccount: TOTPAccount?
     @State private var copiedAccountID: UUID?
+    @State private var copiedPasswordAccountID: UUID?
     @State private var toastMessage: String?
     @State private var isErrorToast: Bool = false
+    @State private var toastDismissWorkItem: DispatchWorkItem?
+    @State private var copiedDismissWorkItem: DispatchWorkItem?
+    @State private var copiedPasswordDismissWorkItem: DispatchWorkItem?
+    @FocusState private var isSearchFocused: Bool
 
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var loginCount: Int {
+        store.accounts.reduce(0) { $0 + ($1.isSecureNote ? 0 : 1) }
+    }
+
+    private var secureNoteCount: Int {
+        store.accounts.count - loginCount
     }
 
     private var categoryAccounts: [TOTPAccount] {
@@ -58,41 +73,53 @@ struct ContentView: View {
                 unlockedContentView
             }
         }
+        .navigationTitle("")
         .toolbar {
             if store.vaultState == .unlocked {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        lockVault()
-                    } label: {
-                        Label("锁定", systemImage: "lock")
+                ToolbarItem(placement: .principal) {
+                    Picker("分类标签", selection: $selectedCategory) {
+                        Text("账号 (\(loginCount))").tag(ItemCategoryFilter.login)
+                        Text("安全笔记 (\(secureNoteCount))").tag(ItemCategoryFilter.secureNote)
                     }
-                    .help("锁定 Keypulse（⌘L）")
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .monospacedDigit()
+                    .fixedSize()
+                }
 
-                    Button {
-                        showingSettingsSheet = true
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: "gearshape")
-                            if updateManager.hasAvailableUpdate {
-                                Circle()
-                                    .fill(Color.blue)
-                                    .frame(width: 7, height: 7)
-                                    .offset(x: 2, y: -2)
-                            }
+                ToolbarItem(placement: .automatic) {
+                    Spacer()
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 4) {
+                        ToolbarIconButton(
+                            systemName: "lock",
+                            accessibilityLabel: "锁定",
+                            helpText: "锁定 Keypulse（⌘L）"
+                        ) {
+                            lockVault()
                         }
-                        .accessibilityLabel("设置")
-                    }
-                    .help(
-                        updateManager.availableRelease.map { "设置（发现新版本 \($0.version)）" }
-                            ?? "设置（⌘,）"
-                    )
 
-                    Button {
-                        showingAddSheet = true
-                    } label: {
-                        Label("添加账号", systemImage: "plus")
+                        ToolbarIconButton(
+                            systemName: "gearshape",
+                            accessibilityLabel: "设置",
+                            helpText: updateManager.availableRelease.map { "设置（发现新版本 \($0.version)）" }
+                                ?? "设置（⌘,）",
+                            showBadge: updateManager.hasAvailableUpdate
+                        ) {
+                            showingSettingsSheet = true
+                        }
+
+                        ToolbarIconButton(
+                            systemName: "plus",
+                            accessibilityLabel: selectedCategory == .secureNote ? "添加安全笔记" : "添加账号",
+                            helpText: selectedCategory == .secureNote ? "添加新的安全笔记（⌘N）" : "添加新的账号（⌘N）"
+                        ) {
+                            showingAddSheet = true
+                        }
                     }
-                    .help("添加新的账号（⌘N）")
+                    .padding(.trailing, 2)
                 }
             }
         }
@@ -192,6 +219,10 @@ struct ContentView: View {
             guard store.vaultState == .unlocked else { return }
             importJSON()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .focusMainSearch)) { _ in
+            guard store.vaultState == .unlocked else { return }
+            isSearchFocused = true
+        }
     }
 
     private func lockVault() {
@@ -202,56 +233,72 @@ struct ContentView: View {
         store.lock()
     }
 
+    private var canvasBackgroundColor: Color {
+        colorScheme == .dark
+            ? Color(nsColor: .windowBackgroundColor)
+            : Color(red: 0.962, green: 0.966, blue: 0.974)
+    }
+
     private var unlockedContentView: some View {
         VStack(spacing: 0) {
-            // 顶部搜索、分类筛选与统计栏
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.secondary)
-                        TextField(
-                            selectedCategory == .secureNote ? "搜索安全笔记标题..." : "搜索服务或账号...",
-                            text: $searchText
-                        )
-                            .textFieldStyle(.plain)
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
+            // 顶部紧凑搜索栏（分类切换已融入窗口标题栏）
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.secondary)
+                TextField(
+                    selectedCategory == .secureNote ? "搜索安全笔记标题（⌘F）..." : "搜索服务或账号（⌘F）...",
+                    text: $searchText
+                )
+                .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onExitCommand {
+                    if !searchText.isEmpty {
+                        searchText = ""
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                    )
+                    isSearchFocused = false
+                }
 
-                    Text("\(filteredAccounts.count) \(selectedCategory == .secureNote ? "条笔记" : "个账号")")
-                        .font(.caption)
+                if isSearching {
+                    Text("\(filteredAccounts.count) 项")
+                        .font(.caption2)
                         .foregroundColor(.secondary)
                         .monospacedDigit()
+                        .padding(.trailing, 2)
                 }
 
-                Picker("分类标签", selection: $selectedCategory) {
-                    ForEach(ItemCategoryFilter.allCases) { category in
-                        Text(category.rawValue).tag(category)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
                     }
+                    .buttonStyle(.plain)
+                    .help("清空搜索（Esc）")
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                colorScheme == .dark
+                    ? Color.white.opacity(0.06)
+                    : Color.white
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        isSearchFocused
+                            ? Color.accentColor.opacity(0.65)
+                            : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.09)),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: colorScheme == .dark ? .clear : Color.black.opacity(0.03), radius: 2, y: 1)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             // 主体内容
             ZStack(alignment: .bottom) {
@@ -265,7 +312,9 @@ struct ContentView: View {
                         ForEach(filteredAccounts) { account in
                             AccountRowView(
                                 account: account,
+                                canReorder: canReorder,
                                 isCopied: copiedAccountID == account.id,
+                                isPasswordCopied: copiedPasswordAccountID == account.id,
                                 onCopy: { code in
                                     copyToClipboard(code)
                                     markCopied(account.id)
@@ -273,7 +322,11 @@ struct ContentView: View {
                                 },
                                 onCopyPassword: { pwd in
                                     copyToClipboard(pwd)
-                                    markCopied(account.id)
+                                    if account.hasTOTP {
+                                        markPasswordCopied(account.id)
+                                    } else {
+                                        markCopied(account.id)
+                                    }
                                     showToast("已复制 \(account.displayTitle) 的密码")
                                 },
                                 onCopyNote: { content in
@@ -316,12 +369,17 @@ struct ContentView: View {
                     .padding(.vertical, 8)
                     .background(.ultraThinMaterial)
                     .clipShape(Capsule())
-                    .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
                     .padding(.bottom, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
+        .background(canvasBackgroundColor)
     }
 
     // MARK: - 空状态视图
@@ -343,13 +401,17 @@ struct ContentView: View {
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
             }
 
             HStack(spacing: 12) {
                 Button {
                     showingAddSheet = true
                 } label: {
-                    Label("添加第一个账号", systemImage: "plus")
+                    Label(
+                        selectedCategory == .secureNote ? "添加第一条安全笔记" : "添加第一个账号",
+                        systemImage: "plus"
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -371,7 +433,7 @@ struct ContentView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 36))
                 .foregroundColor(.secondary)
-            Text("未找到匹配「\(searchText)」的账号")
+            Text("未找到匹配「\(searchText)」的\(selectedCategory == .secureNote ? "安全笔记" : "账号")")
                 .foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -386,30 +448,50 @@ struct ContentView: View {
     }
 
     private func markCopied(_ id: UUID) {
+        copiedDismissWorkItem?.cancel()
         withAnimation {
             copiedAccountID = id
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+        let item = DispatchWorkItem {
             if copiedAccountID == id {
                 withAnimation {
                     copiedAccountID = nil
                 }
             }
         }
+        copiedDismissWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: item)
+    }
+
+    private func markPasswordCopied(_ id: UUID) {
+        copiedPasswordDismissWorkItem?.cancel()
+        withAnimation {
+            copiedPasswordAccountID = id
+        }
+        let item = DispatchWorkItem {
+            if copiedPasswordAccountID == id {
+                withAnimation {
+                    copiedPasswordAccountID = nil
+                }
+            }
+        }
+        copiedPasswordDismissWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: item)
     }
 
     private func showToast(_ message: String, isError: Bool = false) {
+        toastDismissWorkItem?.cancel()
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             toastMessage = message
             isErrorToast = isError
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-            if toastMessage == message {
-                withAnimation {
-                    toastMessage = nil
-                }
+        let item = DispatchWorkItem {
+            withAnimation {
+                toastMessage = nil
             }
         }
+        toastDismissWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: item)
     }
 
     private func exportJSON() {
@@ -469,5 +551,47 @@ struct ContentView: View {
             return
         }
         store.move(accountID: items[sourceIndex].id, toTargetID: items[targetIndex].id)
+    }
+}
+
+/// 顶部工具栏独立图标按钮（固定间距与柔和悬停热区，避免系统工具栏挤压成团）
+private struct ToolbarIconButton: View {
+    let systemName: String
+    let accessibilityLabel: String
+    let helpText: String
+    var showBadge: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: systemName)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(isHovered ? .primary : .primary.opacity(0.75))
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                if showBadge {
+                    Circle()
+                        .fill(Color.blue)
+                        .frame(width: 7, height: 7)
+                        .offset(x: -4, y: 4)
+                }
+            }
+            .accessibilityLabel(accessibilityLabel)
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }

@@ -1,8 +1,29 @@
 import SwiftUI
+import AppKit
 import KeypulseCore
 
-/// Keypulse 设置弹窗：管理主密码/Touch ID、导入导出备份、浏览器扩展授权与检查更新
+/// Keypulse 设置弹窗：原生侧边栏分组导航（通用、安全、备份与同步、浏览器扩展、软件更新）
 struct SettingsView: View {
+    private enum SettingsTab: String, CaseIterable, Identifiable {
+        case general = "通用"
+        case security = "安全"
+        case backup = "备份与同步"
+        case browser = "浏览器扩展"
+        case update = "软件更新"
+
+        var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .general: return "gearshape"
+            case .security: return "lock.shield"
+            case .backup: return "icloud.and.arrow.up"
+            case .browser: return "puzzlepiece.extension"
+            case .update: return "arrow.down.circle"
+            }
+        }
+    }
+
     @ObservedObject var store: AccountStore
     @ObservedObject var biometricManager: BiometricAuthManager
     @ObservedObject var updateManager: UpdateManager
@@ -13,10 +34,15 @@ struct SettingsView: View {
     let onExportJSON: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var selectedTab: SettingsTab = .general
+    @State private var hoveredTab: SettingsTab?
 
     // 浏览器扩展输入
     @State private var showAddExtensionInput: Bool = false
     @State private var newExtensionID: String = ""
+    @State private var copiedExtensionsURL: Bool = false
 
     // S3 云端备份表单状态
     @State private var showS3ConfigForm: Bool = false
@@ -39,38 +65,75 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶部标题栏
-            HStack {
-                Text("设置")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.secondary)
-                        .font(.title3)
+            HStack(spacing: 0) {
+                // 左侧分组侧边栏
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("设置")
+                        .font(.headline)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 14)
+                        .padding(.bottom, 8)
+
+                    ForEach(SettingsTab.allCases) { tab in
+                        sidebarItem(for: tab)
+                    }
+
+                    Spacer()
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+                .frame(width: 152)
+                .background(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.03)
+                        : Color.primary.opacity(0.03)
+                )
+
+                Divider()
+
+                // 右侧内容区
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch selectedTab {
+                        case .general:
+                            generalSection
+                        case .security:
+                            securitySection
+                        case .backup:
+                            cloudBackupSection
+                            backupSection
+                        case .browser:
+                            browserExtensionSection
+                        case .update:
+                            updateSection
+                        }
+                    }
+                    .padding(18)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    generalSection
-                    securitySection
-                    cloudBackupSection
-                    backupSection
-                    browserExtensionSection
-                    updateSection
+            // 底部统一操作栏
+            HStack {
+                Text("Keypulse \(updateManager.currentVersion)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+
+                Spacer()
+
+                Button("完成") {
+                    dismiss()
                 }
-                .padding(20)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
-        .frame(width: 490, height: 600)
+        .frame(width: 610, height: 480)
         .onAppear {
             launchAtLoginManager.statusMessage = nil
             launchAtLoginManager.refreshStatus()
@@ -91,6 +154,61 @@ struct SettingsView: View {
         } message: {
             Text("Keypulse 会先验证云端密文完整性与主密码，验证通过后将替换本地数据。")
         }
+    }
+
+    private func sidebarItem(for tab: SettingsTab) -> some View {
+        let isSelected = selectedTab == tab
+        let isHovered = hoveredTab == tab
+
+        return Button {
+            selectedTab = tab
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundColor(isSelected ? .accentColor : .secondary)
+
+                Text(tab.rawValue)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundColor(isSelected ? .primary : .primary.opacity(0.85))
+
+                Spacer()
+
+                if tab == .update && updateManager.hasAvailableUpdate {
+                    Circle()
+                        .fill(Color.blue)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+        }
+    }
+
+    private var cardFillColor: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.05)
+            : Color.white
+    }
+
+    private var cardBorderColor: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.10)
+            : Color.primary.opacity(0.08)
     }
 
     // MARK: - 通用设置区
@@ -148,12 +266,13 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
     }
 
     // MARK: - 安全与主密码区
@@ -175,25 +294,39 @@ struct SettingsView: View {
             }
 
             if biometricManager.isBiometricsAvailable {
-                Toggle(isOn: Binding(
-                    get: { biometricManager.isTouchIDEnabled },
-                    set: { wantEnable in
-                        if wantEnable {
-                            touchIDConfirmPassword = ""
-                            showEnableTouchIDPrompt = true
-                            passwordFeedback = nil
-                        } else {
-                            biometricManager.setTouchIDEnabled(false, masterPassword: nil)
-                            showEnableTouchIDPrompt = false
-                            passwordFeedback = "已关闭 Touch ID 快捷解锁"
-                            passwordFeedbackIsError = false
-                        }
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("启用 Touch ID 快捷解锁与验证")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("使用指纹快速解锁保险库或验证敏感操作")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
-                )) {
-                    Text("启用 Touch ID 快捷解锁与验证")
-                        .font(.system(size: 12.5))
+
+                    Spacer()
+
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { biometricManager.isTouchIDEnabled },
+                            set: { wantEnable in
+                                if wantEnable {
+                                    touchIDConfirmPassword = ""
+                                    showEnableTouchIDPrompt = true
+                                    passwordFeedback = nil
+                                } else {
+                                    biometricManager.setTouchIDEnabled(false, masterPassword: nil)
+                                    showEnableTouchIDPrompt = false
+                                    passwordFeedback = "已关闭 Touch ID 快捷解锁"
+                                    passwordFeedbackIsError = false
+                                }
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                 }
-                .toggleStyle(.checkbox)
 
                 if showEnableTouchIDPrompt {
                     HStack(spacing: 8) {
@@ -265,12 +398,13 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
     }
 
     // MARK: - 云端加密备份（S3 兼容）
@@ -391,41 +525,85 @@ struct SettingsView: View {
             }
 
             if showS3ConfigForm {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Endpoint（如 https://s3.us-west-004.backblazeb2.com 或 R2/MinIO 地址）", text: $s3Draft.endpoint)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-
-                    HStack(spacing: 8) {
-                        TextField("Region（如 auto / us-east-1）", text: $s3Draft.region)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-
-                        TextField("Bucket 名称", text: $s3Draft.bucket)
+                VStack(alignment: .leading, spacing: 10) {
+                    s3FieldRow(
+                        label: "Endpoint",
+                        help: "S3 兼容服务端点地址，例如 https://s3.us-west-004.backblazeb2.com、Cloudflare R2 或 MinIO 地址"
+                    ) {
+                        TextField("https://s3.example.com", text: $s3Draft.endpoint)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
                     }
 
-                    TextField("对象路径（默认 keypulse/vault.enc）", text: $s3Draft.objectKey)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
+                    HStack(spacing: 10) {
+                        s3FieldRow(
+                            label: "Region",
+                            help: "存储区域，例如 auto（R2）或 us-east-1"
+                        ) {
+                            TextField("auto / us-east-1", text: $s3Draft.region)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
 
-                    TextField("Access Key ID", text: $s3Draft.accessKeyID)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
+                        s3FieldRow(
+                            label: "Bucket",
+                            help: "用于存放加密备份的存储桶名称"
+                        ) {
+                            TextField("存储桶名称", text: $s3Draft.bucket)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
+                    }
 
-                    SecureField("Secret Access Key（安全保存在 macOS 钥匙串）", text: $s3Draft.secretAccessKey)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
+                    s3FieldRow(
+                        label: "对象路径",
+                        help: "备份文件在存储桶中的 Key 路径，默认 keypulse/vault.enc"
+                    ) {
+                        TextField("keypulse/vault.enc", text: $s3Draft.objectKey)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
 
-                    HStack(spacing: 16) {
-                        Toggle("每次修改自动备份", isOn: $s3Draft.autoBackup)
-                            .toggleStyle(.checkbox)
-                            .font(.caption)
+                    s3FieldRow(
+                        label: "Access Key ID",
+                        help: "对象存储访问密钥 ID"
+                    ) {
+                        TextField("输入 Access Key ID", text: $s3Draft.accessKeyID)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
 
-                        Toggle("Path-Style 路径（R2/MinIO/B2 推荐）", isOn: $s3Draft.usePathStyle)
-                            .toggleStyle(.checkbox)
-                            .font(.caption)
+                    s3FieldRow(
+                        label: "Secret Access Key",
+                        help: "对象存储访问密钥，将安全保存在 macOS 钥匙串中"
+                    ) {
+                        SecureField("输入 Secret Access Key", text: $s3Draft.secretAccessKey)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("每次修改自动备份")
+                                .font(.caption)
+                            Spacer()
+                            Toggle("", isOn: $s3Draft.autoBackup)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+
+                        HStack {
+                            Text("Path-Style 路径")
+                                .font(.caption)
+                                .help("Cloudflare R2、MinIO、Backblaze B2 等兼容服务推荐开启")
+                            Spacer()
+                            Toggle("", isOn: $s3Draft.usePathStyle)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .help("Cloudflare R2、MinIO、Backblaze B2 等兼容服务推荐开启")
+                        }
                     }
 
                     HStack {
@@ -453,12 +631,29 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
+    }
+
+    @ViewBuilder
+    private func s3FieldRow<Content: View>(
+        label: String,
+        help: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .help(help)
+            content()
+                .help(help)
+        }
     }
 
     private func submitRestorePassword() {
@@ -508,12 +703,13 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
     }
 
     // MARK: - 浏览器扩展配置区
@@ -551,9 +747,9 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("安装/更新浏览器插件")
+                        Text("安装 / 更新浏览器插件")
                             .font(.system(size: 12.5, weight: .medium))
-                        Text("插件还没发布到商店，所以需要手动安装，简单说，就是将插件目录，拖拽进浏览器")
+                        Text("插件尚未上架应用商店，点击右侧按钮生成插件目录后，按下方步骤本地加载即可。")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -577,13 +773,34 @@ struct SettingsView: View {
                     .disabled(browserHostManager.isPreparingExtension)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("安装步骤：")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(.secondary)
-                    Text("1.点击「安装插件」，Keypulse 会自动准备好插件并在访达中显示 BrowserExtension 文件夹。")
-                    Text("2.在浏览器打开扩展管理页面(chrome://extensions/)并开启「开发者模式」。")
-                    Text("3.将 BrowserExtension 拖入扩展页面即可自动连接使用（已自动授权内置扩展 ID）。")
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("安装步骤：")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString("chrome://extensions/", forType: .string)
+                            copiedExtensionsURL = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                copiedExtensionsURL = false
+                            }
+                        } label: {
+                            Label(
+                                copiedExtensionsURL ? "已复制地址" : "复制扩展页地址",
+                                systemImage: copiedExtensionsURL ? "checkmark.circle.fill" : "doc.on.doc"
+                            )
+                            .font(.caption2)
+                            .foregroundColor(copiedExtensionsURL ? .green : .accentColor)
+                        }
+                        .buttonStyle(.link)
+                        .help("复制 chrome://extensions/ 到剪贴板")
+                    }
+                    Text("1. 点击「安装插件」，Keypulse 会准备好插件并在访达中显示 BrowserExtension 文件夹。")
+                    Text("2. 在浏览器打开扩展管理页面（chrome://extensions/）并开启「开发者模式」。")
+                    Text("3. 将 BrowserExtension 文件夹拖入扩展页面即可自动连接使用（已自动授权内置扩展 ID）。")
                 }
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -690,12 +907,13 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
     }
 
     // MARK: - 软件更新区
@@ -758,12 +976,13 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .background(cardFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
+        .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.04), radius: 3, y: 1)
     }
 
     // MARK: - 交互逻辑

@@ -1,16 +1,36 @@
 import SwiftUI
+import AppKit
 import KeypulseCore
+
+/// 密码错误时的经典左右抖动效果
+private struct ShakeEffect: GeometryEffect {
+    var animatableData: CGFloat
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let translation = 8 * sin(animatableData * .pi * 4)
+        return ProjectionTransform(CGAffineTransform(translationX: translation, y: 0))
+    }
+}
 
 /// 主窗口锁定与首次设置主密码界面
 struct VaultLockView: View {
+    private enum FocusField: Hashable {
+        case setupPassword
+        case unlockPassword
+    }
+
     @ObservedObject var store: AccountStore
     @ObservedObject var biometricManager: BiometricAuthManager
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var password: String = ""
     @State private var confirmPassword: String = ""
+    @State private var showSetupPassword: Bool = false
     @State private var enableTouchIDOnSetup: Bool = true
     @State private var errorMessage: String?
     @State private var isBusy: Bool = false
+    @State private var shakeTrigger: CGFloat = 0
+    @FocusState private var focusedField: FocusField?
 
     var body: some View {
         VStack(spacing: 22) {
@@ -18,13 +38,23 @@ struct VaultLockView: View {
 
             // 图标与标题
             VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.accentColor.gradient)
-                        .frame(width: 64, height: 64)
-                    Image(systemName: store.vaultState == .needsSetup ? "lock.shield.fill" : "lock.fill")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundColor(.white)
+                Group {
+                    if let appIcon = NSApplication.shared.applicationIconImage {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 72, height: 72)
+                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 10, y: 4)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color.accentColor.gradient)
+                                .frame(width: 64, height: 64)
+                            Image(systemName: store.vaultState == .needsSetup ? "lock.shield.fill" : "lock.fill")
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                    }
                 }
 
                 if store.vaultState == .needsSetup {
@@ -61,13 +91,37 @@ struct VaultLockView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
-                    SecureField("设置主密码（至少 4 位）", text: $password)
+                    HStack(spacing: 6) {
+                        Group {
+                            if showSetupPassword {
+                                TextField("设置主密码（至少 4 位）", text: $password)
+                            } else {
+                                SecureField("设置主密码（至少 4 位）", text: $password)
+                            }
+                        }
                         .textFieldStyle(.roundedBorder)
+                        .focused($focusedField, equals: .setupPassword)
                         .onSubmit { submitSetup() }
 
-                    SecureField("再次确认主密码", text: $confirmPassword)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { submitSetup() }
+                        Button {
+                            showSetupPassword.toggle()
+                        } label: {
+                            Image(systemName: showSetupPassword ? "eye.slash" : "eye")
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(showSetupPassword ? "隐藏主密码" : "显示主密码")
+                    }
+
+                    Group {
+                        if showSetupPassword {
+                            TextField("再次确认主密码", text: $confirmPassword)
+                        } else {
+                            SecureField("再次确认主密码", text: $confirmPassword)
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { submitSetup() }
 
                     if biometricManager.isBiometricsAvailable {
                         Toggle("启用 Touch ID 快捷解锁", isOn: $enableTouchIDOnSetup)
@@ -87,6 +141,8 @@ struct VaultLockView: View {
                 } else {
                     SecureField("输入主密码...", text: $password)
                         .textFieldStyle(.roundedBorder)
+                        .focused($focusedField, equals: .unlockPassword)
+                        .modifier(ShakeEffect(animatableData: shakeTrigger))
                         .onSubmit { submitUnlock() }
 
                     Button {
@@ -123,17 +179,50 @@ struct VaultLockView: View {
             }
             .padding(20)
             .frame(width: 340)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(colorScheme == .dark ? Color.white.opacity(0.055) : Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08),
+                        lineWidth: 1
+                    )
             )
+            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.06), radius: 12, y: 4)
 
             Spacer()
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            ZStack {
+                (colorScheme == .dark
+                    ? Color(nsColor: .windowBackgroundColor)
+                    : Color(red: 0.962, green: 0.966, blue: 0.974))
+                RadialGradient(
+                    colors: [
+                        Color.accentColor.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                        Color.clear
+                    ],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 340
+                )
+            }
+            .ignoresSafeArea()
+        )
+        .onAppear {
+            focusInitialField()
+        }
+        .onChange(of: store.vaultState) { _ in
+            focusInitialField()
+        }
+    }
+
+    private func focusInitialField() {
+        DispatchQueue.main.async {
+            focusedField = store.vaultState == .needsSetup ? .setupPassword : .unlockPassword
+        }
     }
 
     private func submitSetup() {
@@ -175,6 +264,11 @@ struct VaultLockView: View {
             password = ""
         } catch {
             errorMessage = error.localizedDescription
+            password = ""
+            withAnimation(.easeInOut(duration: 0.36)) {
+                shakeTrigger += 1
+            }
+            focusInitialField()
         }
     }
 

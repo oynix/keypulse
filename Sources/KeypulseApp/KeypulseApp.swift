@@ -141,6 +141,7 @@ struct KeypulseApp: App {
             }
         }
         .defaultSize(width: 580, height: 660)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("检查更新...") {
@@ -162,6 +163,12 @@ struct KeypulseApp: App {
                     NotificationCenter.default.post(name: .openAddAccountSheet, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                .disabled(store.vaultState != .unlocked)
+
+                Button("搜索...") {
+                    NotificationCenter.default.post(name: .focusMainSearch, object: nil)
+                }
+                .keyboardShortcut("f", modifiers: .command)
                 .disabled(store.vaultState != .unlocked)
 
                 Divider()
@@ -190,7 +197,7 @@ struct KeypulseApp: App {
 
         // 传入 .constant(true) 禁止拖拽出菜单栏时移除图标（仅允许在菜单栏内左右调整顺序）
         MenuBarExtra(isInserted: .constant(true)) {
-            MenuBarContentView(store: store)
+            MenuBarContentView(store: store, biometricManager: biometricManager)
                 .onAppear {
                     startIPCServer()
                 }
@@ -248,4 +255,5 @@ extension Notification.Name {
     static let triggerImportJSON = Notification.Name("Keypulse.triggerImportJSON")
     static let reopenMainWindow = Notification.Name("Keypulse.reopenMainWindow")
     static let openSettingsSheet = Notification.Name("Keypulse.openSettingsSheet")
+    static let focusMainSearch = Notification.Name("Keypulse.focusMainSearch")
 }

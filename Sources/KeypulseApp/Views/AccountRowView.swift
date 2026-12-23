@@ -39,6 +39,16 @@ final class SharedTOTPTicker: ObservableObject {
             }
     }
 
+    func rawCode(for account: TOTPAccount) -> String {
+        formattedCode(for: account).replacingOccurrences(of: " ", with: "")
+    }
+
+    func remainingSeconds(for account: TOTPAccount) -> Int {
+        let period = max(account.period, 1)
+        let elapsed = currentEpochSecond % period
+        return period - elapsed
+    }
+
     func formattedCode(for account: TOTPAccount) -> String {
         let period = max(account.period, 1)
         let counter = currentEpochSecond / period
@@ -173,10 +183,40 @@ final class ScrollActivityTracker {
     }
 }
 
+/// 主窗口与菜单栏共享的 Soft Tinted 柔和徽章配色工具
+enum AccountBadgeStyle {
+    private static let palette: [Color] = [
+        .blue, .indigo, .purple, .teal, .cyan, .orange, .pink, .mint
+    ]
+
+    static func tintColor(for account: TOTPAccount) -> Color {
+        if account.isSecureNote {
+            return .orange
+        }
+        let seed = abs(account.displayTitle.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
+        return palette[seed % palette.count]
+    }
+
+    static func avatarText(for account: TOTPAccount) -> String {
+        let trimmed = account.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(1)).uppercased()
+    }
+
+    static func backgroundColor(for tint: Color, colorScheme: ColorScheme) -> Color {
+        tint.opacity(colorScheme == .dark ? 0.22 : 0.13)
+    }
+
+    static func borderColor(for tint: Color, colorScheme: ColorScheme) -> Color {
+        tint.opacity(colorScheme == .dark ? 0.34 : 0.22)
+    }
+}
+
 /// 单个保险库条目展示卡片（登录账号 / 2FA / 安全笔记）
 struct AccountRowView: View {
     let account: TOTPAccount
+    let canReorder: Bool
     let isCopied: Bool
+    let isPasswordCopied: Bool
     let onCopy: (String) -> Void
     let onCopyPassword: (String) -> Void
     let onCopyNote: (String) -> Void
@@ -184,20 +224,17 @@ struct AccountRowView: View {
     let onCopyURI: () -> Void
     let onDelete: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var isInfoHovered = false
+    @State private var isPasswordBtnHovered = false
 
     private var accentColor: Color {
-        let palette: [Color] = [
-            .blue, .indigo, .purple, .teal, .mint, .orange, .pink, .cyan
-        ]
-        let seed = abs(account.displayTitle.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
-        return palette[seed % palette.count]
+        AccountBadgeStyle.tintColor(for: account)
     }
 
     private var avatarText: String {
-        let trimmed = account.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(trimmed.prefix(1)).uppercased()
+        AccountBadgeStyle.avatarText(for: account)
     }
 
     private var hasCustomParams: Bool {
@@ -210,26 +247,32 @@ struct AccountRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // 极简视觉拖拽提示图标（无额外手势与追踪区，零开销；按住卡片空白/头像区域均可直接触发原生 List 拖拽）
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.secondary.opacity(isHovered ? 0.65 : 0.28))
-                .frame(width: 14)
+            // 极简视觉拖拽提示图标（仅允许排序时显示，避免搜索中或单条数据时误导）
+            if canReorder {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.secondary.opacity(isHovered ? 0.65 : 0.28))
+                    .frame(width: 14)
+            }
 
-            // 左侧图标（安全笔记显示文档锁图标，登录账号显示首字母徽章）
+            // 左侧柔和徽章（Soft Tinted 风格 + 同心圆角 9.5pt）
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill((account.isSecureNote ? Color.orange : accentColor).gradient)
-                    .frame(width: 42, height: 42)
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(AccountBadgeStyle.backgroundColor(for: accentColor, colorScheme: colorScheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                            .strokeBorder(AccountBadgeStyle.borderColor(for: accentColor, colorScheme: colorScheme), lineWidth: 1)
+                    )
+                    .frame(width: 40, height: 40)
 
                 if account.isSecureNote {
                     Image(systemName: "lock.doc.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(accentColor)
                 } else {
                     Text(avatarText)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundColor(accentColor)
                 }
             }
 
@@ -289,6 +332,7 @@ struct AccountRowView: View {
                 } label: {
                     Group {
                         if account.isSecureNote {
+                            let showHint = isCopied || (isHovered && !isInfoHovered)
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("安全笔记")
                                     .font(.system(size: 12, weight: .medium))
@@ -298,29 +342,32 @@ struct AccountRowView: View {
                                     .background(Color.orange.opacity(0.12))
                                     .clipShape(Capsule())
 
-                                HStack(spacing: 4) {
-                                    if isCopied {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.green)
-                                        Text("已复制内容")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundColor(.green)
-                                            .lineLimit(1)
-                                            .fixedSize()
-                                    } else if isHovered && !isInfoHovered {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
-                                        Text("点击复制内容")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                            .fixedSize()
+                                if showHint {
+                                    HStack(spacing: 4) {
+                                        if isCopied {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.green)
+                                            Text("已复制内容")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundColor(.green)
+                                                .lineLimit(1)
+                                                .fixedSize()
+                                        } else {
+                                            Image(systemName: "doc.on.doc")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.secondary)
+                                            Text("点击复制内容")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                                .fixedSize()
+                                        }
                                     }
+                                    .transition(.opacity)
                                 }
-                                .frame(height: 16)
                             }
+                            .animation(.easeInOut(duration: 0.14), value: showHint)
                         } else if account.hasTOTP {
                             LiveTOTPCodeView(
                                 account: account,
@@ -328,38 +375,71 @@ struct AccountRowView: View {
                                 isHovered: isHovered && !isInfoHovered
                             )
                         } else if account.hasPassword {
+                            let showHint = isCopied || (isHovered && !isInfoHovered)
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("••••••••")
                                     .font(.system(size: 18, weight: .semibold, design: .monospaced))
                                     .foregroundColor(.secondary)
-                                HStack(spacing: 4) {
-                                    if isCopied {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.green)
-                                        Text("已复制密码")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundColor(.green)
-                                            .lineLimit(1)
-                                            .fixedSize()
-                                    } else if isHovered && !isInfoHovered {
-                                        Image(systemName: "key.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
-                                        Text("点击复制密码")
-                                            .font(.system(size: 10))
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                            .fixedSize()
+                                if showHint {
+                                    HStack(spacing: 4) {
+                                        if isCopied {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.green)
+                                            Text("已复制密码")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundColor(.green)
+                                                .lineLimit(1)
+                                                .fixedSize()
+                                        } else {
+                                            Image(systemName: "key.fill")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.secondary)
+                                            Text("点击复制密码")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                                .fixedSize()
+                                        }
                                     }
+                                    .transition(.opacity)
                                 }
-                                .frame(height: 16)
                             }
+                            .animation(.easeInOut(duration: 0.14), value: showHint)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                // 同时拥有 2FA 与密码的条目：提供快捷一键复制密码按钮
+                if !account.isSecureNote && account.hasTOTP && account.hasPassword {
+                    Button {
+                        onCopyPassword(account.password)
+                    } label: {
+                        Image(systemName: isPasswordCopied ? "checkmark.circle.fill" : "key.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(
+                                isPasswordCopied ? .green : (isPasswordBtnHovered ? .accentColor : .secondary)
+                            )
+                            .frame(width: 26, height: 26)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isPasswordBtnHovered ? Color.primary.opacity(0.08) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("一键复制登录密码")
+                    .accessibilityLabel("复制登录密码")
+                    .onHover { hovering in
+                        if ScrollActivityTracker.shared.isScrolling {
+                            if !hovering && isPasswordBtnHovered { isPasswordBtnHovered = false }
+                            return
+                        }
+                        isPasswordBtnHovered = hovering
+                    }
+                }
 
                 // 轻量操作菜单按钮（点击时按需构建原生 NSMenu，避免滚动时每行创建 NSPopUpButton）
                 Button {
@@ -389,15 +469,23 @@ struct AccountRowView: View {
         .frame(height: 70)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.055) : Color.white)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
-                    isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
+                    isHovered
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.55 : 0.45)
+                        : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08)),
                     lineWidth: 1
                 )
         )
+        .shadow(
+            color: colorScheme == .dark ? .clear : Color.black.opacity(isHovered ? 0.07 : 0.04),
+            radius: isHovered ? 5 : 3,
+            y: 1
+        )
+        .animation(.easeInOut(duration: 0.12), value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering in
             if ScrollActivityTracker.shared.isScrolling {
@@ -453,37 +541,43 @@ private struct LiveTOTPCodeView: View {
         let isExpiringSoon = rem <= 5
         let formattedCode = ticker.formattedCode(for: account)
 
+        let showHint = isCopied || isHovered
+
         HStack(spacing: 12) {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(formattedCode)
                     .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .kerning(1.2)
                     .foregroundColor(isExpiringSoon ? .red : .primary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 
-                HStack(spacing: 4) {
-                    if isCopied {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(.green)
-                        Text("已复制")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.green)
-                            .lineLimit(1)
-                            .fixedSize()
-                    } else if isHovered {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                        Text("点击复制")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
+                if showHint {
+                    HStack(spacing: 4) {
+                        if isCopied {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.green)
+                            Text("已复制")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.green)
+                                .lineLimit(1)
+                                .fixedSize()
+                        } else {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                            Text("点击复制")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
+                    .transition(.opacity)
                 }
-                .frame(height: 16)
             }
+            .animation(.easeInOut(duration: 0.14), value: showHint)
 
             // 圆形倒计时进度环
             ZStack {
@@ -497,6 +591,7 @@ private struct LiveTOTPCodeView: View {
                         style: StrokeStyle(lineWidth: 3, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
+                    .animation(rem == period ? nil : .linear(duration: 1.0), value: prog)
 
                 Text("\(rem)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))

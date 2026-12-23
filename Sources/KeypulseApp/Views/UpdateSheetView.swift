@@ -37,9 +37,10 @@ struct UpdateSheetView: View {
                     .foregroundColor(.secondary)
 
                 ScrollView {
-                    Text(release.releaseNotes.isEmpty ? "包含问题修复与体验优化。" : release.releaseNotes)
+                    Text(formattedReleaseNotes)
                         .font(.system(size: 12.5))
                         .foregroundColor(.primary)
+                        .lineSpacing(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(10)
@@ -95,6 +96,7 @@ struct UpdateSheetView: View {
                         dismiss()
                     }
                 }
+                .keyboardShortcut(.cancelAction)
 
                 Button(release.downloadURL != nil ? "下载并安装" : "前往下载") {
                     updateManager.downloadAndInstall(release)
@@ -110,5 +112,44 @@ struct UpdateSheetView: View {
                 updateManager.cancelDownload()
             }
         }
+    }
+
+    private var formattedReleaseNotes: AttributedString {
+        let raw = release.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            return AttributedString("包含问题修复与体验优化。")
+        }
+
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        let lines = raw.components(separatedBy: .newlines)
+        var result = AttributedString()
+
+        for (index, rawLine) in lines.enumerated() {
+            if index > 0 {
+                result.append(AttributedString("\n"))
+            }
+
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("### ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("# ") {
+                let headingText = trimmed.drop { $0 == "#" || $0 == " " }
+                var lineAttr = (try? AttributedString(markdown: String(headingText), options: options))
+                    ?? AttributedString(String(headingText))
+                lineAttr.font = .system(size: 13, weight: .semibold)
+                result.append(lineAttr)
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                let itemText = "• " + trimmed.dropFirst(2)
+                let lineAttr = (try? AttributedString(markdown: itemText, options: options))
+                    ?? AttributedString(itemText)
+                result.append(lineAttr)
+            } else {
+                let lineAttr = (try? AttributedString(markdown: rawLine, options: options))
+                    ?? AttributedString(rawLine)
+                result.append(lineAttr)
+            }
+        }
+
+        return result
     }
 }
