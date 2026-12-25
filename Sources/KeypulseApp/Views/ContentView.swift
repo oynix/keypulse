@@ -190,6 +190,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: store.vaultState) { newState in
+            SharedTOTPTicker.shared.setVaultUnlocked(newState == .unlocked)
             if newState != .unlocked {
                 showingAddSheet = false
                 showingSettingsSheet = false
@@ -198,11 +199,21 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            SharedTOTPTicker.shared.setVaultUnlocked(store.vaultState == .unlocked)
+            SharedTOTPTicker.shared.setMainWindowVisible(true)
             updateManager.onToast = { message, isError in
                 showToast(message, isError: isError)
             }
             updateManager.checkOnLaunchIfNeeded()
         }
+        .onDisappear {
+            SharedTOTPTicker.shared.setMainWindowVisible(false)
+        }
+        .background(
+            MainWindowVisibilityObserver { isVisible in
+                SharedTOTPTicker.shared.setMainWindowVisible(isVisible)
+            }
+        )
         .onReceive(NotificationCenter.default.publisher(for: .openSettingsSheet)) { _ in
             guard store.vaultState == .unlocked else { return }
             showingSettingsSheet = true
@@ -592,6 +603,88 @@ private struct ToolbarIconButton: View {
             withAnimation(.easeInOut(duration: 0.12)) {
                 isHovered = hovering
             }
+        }
+    }
+}
+
+/// 监听主窗口真实可见状态（关闭、最小化、被其他窗口完全遮挡时暂停 TOTP 定时刷新）
+private struct MainWindowVisibilityObserver: NSViewRepresentable {
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onVisibilityChange: onVisibilityChange)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            context.coordinator.attach(to: view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onVisibilityChange = onVisibilityChange
+        if let window = nsView.window {
+            context.coordinator.attach(to: window)
+        }
+    }
+
+    final class Coordinator {
+        var onVisibilityChange: (Bool) -> Void
+        private weak var observedWindow: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+
+        init(onVisibilityChange: @escaping (Bool) -> Void) {
+            self.onVisibilityChange = onVisibilityChange
+        }
+
+        func attach(to window: NSWindow?) {
+            guard let window, observedWindow !== window else { return }
+            detach()
+            observedWindow = window
+
+            let nc = NotificationCenter.default
+            let reportCurrentState: () -> Void = { [weak self, weak window] in
+                guard let self, let window else { return }
+                let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+                self.onVisibilityChange(visible)
+            }
+
+            observers.append(
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.onVisibilityChange(false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.onVisibilityChange(false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { _ in
+                    reportCurrentState()
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { _ in
+                    reportCurrentState()
+                }
+            )
+
+            reportCurrentState()
+        }
+
+        private func detach() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+            observedWindow = nil
+        }
+
+        deinit {
+            detach()
         }
     }
 }

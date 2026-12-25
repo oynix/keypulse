@@ -345,7 +345,7 @@ struct AccountEditorView: View {
 
                                 // 实时验证码预览
                                 if Base32.isValid(secret) {
-                                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                                    TimelineView(.periodic(from: .now, by: 1.0)) { context in
                                         let previewCode = (try? TOTPGenerator.generateCode(
                                             secretBase32: secret,
                                             algorithm: algorithm,

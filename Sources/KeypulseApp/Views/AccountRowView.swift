@@ -4,8 +4,9 @@ import Combine
 import KeypulseCore
 
 /// 全局共享的 1 秒时钟源与周期级验证码缓存：
-/// 1. 使用 .default RunLoop mode，在高速滚动（eventTracking）期间暂停触发，避免滚动期主线程被每秒重绘打断
-/// 2. 在全局内存字典中按 (账号, 周期序号) 缓存格式化验证码，LazyVStack 反复滚入滚出时 O(1) 查表、零重复算码
+/// 1. 按需启停：仅当保险库已解锁，且主窗口真实可见或菜单栏弹窗展开时才运行 Timer，后台常驻时 0 唤醒、0% CPU
+/// 2. 使用 .default RunLoop mode + 0.1s tolerance，滚动期暂停触发且允许系统合并唤醒进一步省电
+/// 3. 在全局内存字典中按 (账号, 周期序号) 缓存格式化验证码，LazyVStack 反复滚入滚出时 O(1) 查表、零重复算码
 @MainActor
 final class SharedTOTPTicker: ObservableObject {
     static let shared = SharedTOTPTicker()
@@ -24,19 +25,61 @@ final class SharedTOTPTicker: ObservableObject {
     private var codeCache: [CacheKey: String] = [:]
     private var lastPrunedEpoch: Int = 0
 
-    private init() {
-        cancellable = Timer.publish(every: 1.0, on: .main, in: .default)
-            .autoconnect()
-            .sink { [weak self] date in
-                guard let self else { return }
-                let epoch = Int(date.timeIntervalSince1970)
-                self.currentEpochSecond = epoch
-                // 每 60 秒清理一次过期周期缓存，保持字典极小
-                if epoch - self.lastPrunedEpoch >= 60 {
-                    self.codeCache.removeAll(keepingCapacity: true)
-                    self.lastPrunedEpoch = epoch
+    private var isMainWindowVisible: Bool = false
+    private var isMenuBarVisible: Bool = false
+    private var isVaultUnlocked: Bool = false
+
+    private init() {}
+
+    func setMainWindowVisible(_ visible: Bool) {
+        guard isMainWindowVisible != visible else { return }
+        isMainWindowVisible = visible
+        updateTimerState()
+    }
+
+    func setMenuBarVisible(_ visible: Bool) {
+        guard isMenuBarVisible != visible else { return }
+        isMenuBarVisible = visible
+        updateTimerState()
+    }
+
+    func setVaultUnlocked(_ unlocked: Bool) {
+        guard isVaultUnlocked != unlocked else { return }
+        isVaultUnlocked = unlocked
+        updateTimerState()
+    }
+
+    private func updateTimerState() {
+        let shouldRun = isVaultUnlocked && (isMainWindowVisible || isMenuBarVisible)
+        if shouldRun {
+            // 恢复可见时立即同步到当前秒，避免短暂显示旧验证码
+            syncNow()
+            guard cancellable == nil else { return }
+            cancellable = Timer.publish(every: 1.0, tolerance: 0.1, on: .main, in: .default)
+                .autoconnect()
+                .sink { [weak self] date in
+                    self?.tick(at: date)
                 }
-            }
+        } else {
+            cancellable?.cancel()
+            cancellable = nil
+        }
+    }
+
+    private func syncNow() {
+        tick(at: Date())
+    }
+
+    private func tick(at date: Date) {
+        let epoch = Int(date.timeIntervalSince1970)
+        if self.currentEpochSecond != epoch {
+            self.currentEpochSecond = epoch
+        }
+        // 每 60 秒清理一次过期周期缓存，保持字典极小
+        if epoch - self.lastPrunedEpoch >= 60 {
+            self.codeCache.removeAll(keepingCapacity: true)
+            self.lastPrunedEpoch = epoch
+        }
     }
 
     func rawCode(for account: TOTPAccount) -> String {
@@ -591,7 +634,6 @@ private struct LiveTOTPCodeView: View {
                         style: StrokeStyle(lineWidth: 3, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
-                    .animation(rem == period ? nil : .linear(duration: 1.0), value: prog)
 
                 Text("\(rem)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))

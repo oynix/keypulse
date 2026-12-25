@@ -276,15 +276,26 @@ struct MenuBarContentView: View {
         .onAppear {
             searchText = ""
             touchIDErrorMessage = nil
+            SharedTOTPTicker.shared.setVaultUnlocked(store.vaultState == .unlocked)
+            SharedTOTPTicker.shared.setMenuBarVisible(true)
         }
         .onDisappear {
             searchText = ""
             touchIDErrorMessage = nil
+            SharedTOTPTicker.shared.setMenuBarVisible(false)
+        }
+        .onChange(of: store.vaultState) { newState in
+            SharedTOTPTicker.shared.setVaultUnlocked(newState == .unlocked)
         }
         .background(
-            MenuBarWindowAccessor { window in
-                menuBarWindowBox.window = window
-            }
+            MenuBarWindowAccessor(
+                onResolve: { window in
+                    menuBarWindowBox.window = window
+                },
+                onVisibilityChange: { isVisible in
+                    SharedTOTPTicker.shared.setMenuBarVisible(isVisible)
+                }
+            )
         )
     }
 
@@ -350,21 +361,89 @@ private final class WeakWindowBox {
     weak var window: NSWindow?
 }
 
-/// 捕获菜单栏弹窗所在的 NSWindow 引用，用于点击后可靠隐藏小弹窗
+/// 捕获菜单栏弹窗所在的 NSWindow 引用，并监听弹窗真实显示/隐藏状态以按需启停 TOTP 定时器
 private struct MenuBarWindowAccessor: NSViewRepresentable {
     let onResolve: (NSWindow?) -> Void
+    let onVisibilityChange: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onResolve: onResolve, onVisibilityChange: onVisibilityChange)
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            onResolve(view.window)
+            context.coordinator.attach(to: view.window)
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            onResolve(nsView.window)
+        context.coordinator.onResolve = onResolve
+        context.coordinator.onVisibilityChange = onVisibilityChange
+        if let window = nsView.window {
+            context.coordinator.attach(to: window)
+        }
+    }
+
+    final class Coordinator {
+        var onResolve: (NSWindow?) -> Void
+        var onVisibilityChange: (Bool) -> Void
+        private weak var observedWindow: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+
+        init(onResolve: @escaping (NSWindow?) -> Void, onVisibilityChange: @escaping (Bool) -> Void) {
+            self.onResolve = onResolve
+            self.onVisibilityChange = onVisibilityChange
+        }
+
+        func attach(to window: NSWindow?) {
+            onResolve(window)
+            guard let window, observedWindow !== window else { return }
+            detach()
+            observedWindow = window
+
+            let nc = NotificationCenter.default
+            let reportState: () -> Void = { [weak self, weak window] in
+                guard let self, let window else { return }
+                let visible = window.isVisible && window.occlusionState.contains(.visible)
+                self.onVisibilityChange(visible)
+            }
+
+            observers.append(
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.onVisibilityChange(false)
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { _ in
+                    reportState()
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { _ in
+                    reportState()
+                }
+            )
+            observers.append(
+                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
+                    reportState()
+                }
+            )
+
+            reportState()
+        }
+
+        private func detach() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+            observedWindow = nil
+        }
+
+        deinit {
+            detach()
         }
     }
 }
@@ -461,7 +540,6 @@ private struct MenuBarAccountRow: View {
                                         style: StrokeStyle(lineWidth: 1.8, lineCap: .round)
                                     )
                                     .rotationEffect(.degrees(-90))
-                                    .animation(remaining == period ? nil : .linear(duration: 1.0), value: progress)
                             }
                             .frame(width: 11, height: 11)
 
